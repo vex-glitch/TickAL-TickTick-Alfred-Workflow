@@ -78,7 +78,10 @@ CRM records (customer notes + tattoo logbooks - src/crm_records.py):
                                     trashed), 📷 attached, archive or chain
                                     S<n+1>
     xact:moneybackfill:<YYYY-MM>    🕰 a month's money as one archived Guest
-                                    spot logbook (total → rate); a month
+                                    spot logbook (percentage → your cut →
+                                    your rate; the 💰 money note holds his
+                                    CUT, the amounts are grossed up); the
+                                    CRM's own days are skipped; a month
                                     already backfilled is REDONE, its
                                     entries replaced in one write
     xact:crmlog:<tid>               dialog → timestamped line under ## Notes
@@ -2390,6 +2393,17 @@ def crmimport():
     if total is None:
         _crm_say("Cancelled · nothing created")
         return
+    # 🫵 the shop's split for THIS tattoo (Vex 2026-11-30: a private job
+    # imported here was read at the global 50) - asked for a priced import
+    # only, blank or unreadable = the global cut; the entry carries it
+    cut = None
+    if (total or "").strip() and not cr.is_gratis(total):
+        d_cut = cr.cut_percent()
+        raw = _ask(_cut_prompt(d_cut), default=_cut_default(d_cut))
+        if raw is None:
+            _crm_say("Cancelled · nothing created")
+            return
+        cut = (cr.parse_cut(raw) if raw.strip() else None) or d_cut
     k_raw = _ask("How many sessions? (OK = 1 · Esc cancels)")
     if k_raw is None:
         _crm_say("Cancelled · nothing created")
@@ -2407,7 +2421,8 @@ def crmimport():
         return
     lb = cr.create_logbook(cust, tattoo, started=when)
     cr.append_session(areas.RECORDS_ID, lb["id"], f"S{k}",
-                      charged=total, text="Backlog import.", when=when)
+                      charged=total, text="Backlog import.", when=when,
+                      cut=cut)
     if state == "Finished":
         # Archive FIRST (2026-09-08): the 🎬 picker births the Eagle
         # skeleton, and its parent follows the note's tags - with the
@@ -2429,22 +2444,57 @@ def crmimport():
         session_photos(lb["id"])
 
 
+def _backfill_taken(year, month, skip_tid=None):
+    """{day: his share} the CRM already holds that month in OTHER logbooks
+    than the backfill's own (every dated session or priced line,
+    crm_records.entries_detailed): the backfill leaves those days to the
+    CRM and reduces a lump by their sum. An entry with no share known (the
+    cut off) counts its whole amount - it is all his then."""
+    import crm_records as cr
+    out = {}
+    pre = f"{year:04d}-{month:02d}-"
+    for e in cr.entries_detailed():
+        d_s = e.get("date") or ""
+        if not d_s.startswith(pre):
+            continue
+        if skip_tid and (e.get("lb") or {}).get("id") == skip_tid:
+            continue
+        if not e.get("is_s") and e.get("amount") is None:
+            continue
+        sh = e.get("share")
+        if sh is None:
+            sh = e.get("amount") or 0.0
+        try:
+            d = int(d_s[8:10])
+        except ValueError:
+            continue
+        out[d] = out.get(d, 0.0) + sh
+    return out
+
+
 def moneybackfill(ym):
     """🕰 Backfill a month the CRM never saw (CRM > 💰 Money > 🕰 Backfill a
-    month > the month). Two questions - the month's total (prefilled from
-    the 💰 money-tracking note when one exists) and the hourly rate it was
-    made at - then ONE archived logbook "🏛️ Guest spot • <Month YYYY>"
-    under the Guest spot customer: an entry per day from the note when its
-    days add up to the total, else one entry on the month's last day.
-    Hours per entry = amount / rate to the quarter hour, so the month reads
-    that rate. A month already backfilled is REDONE, never refused (Vex
-    2026-11-05: "I need to be able to adjust the entry more than once in
-    case I did it wrong"): both questions come prefilled with what its
-    logbook holds (the total; total / hours as the rate; the money note's
-    figure named when it disagrees) and the logbook's whole ## Sessions
-    section is replaced in one write (crm_records.replace_sessions), so
-    the money never doubles. Vex 2026-10-02, the August guest spot
-    without the Mac."""
+    month > the month). Three questions - his percentage at that shop, his
+    CUT for the month (prefilled from the 💰 money-tracking note, which
+    holds his take-home, never the charged total: Vex 2026-11-30 "it shows
+    my cut as the total instead of double that it should be"), and his
+    hourly rate - then ONE archived logbook "🏛️ Guest spot • <Month YYYY>"
+    under the Guest spot customer: an entry per day from the note when
+    its days add up to the cut, else one entry on the month's last day.
+    Every amount is the cut GROSSED UP at the percentage and carries the
+    🫵 segment, so the money screens and the notes read the charged total
+    and take exactly his cut back out. Hours per entry = cut / his rate to
+    the quarter hour, so the month reads his rate. The CRM's own days stay
+    the CRM's: a note day it already holds a session on is skipped (named
+    in the toast, "differs" when the note and the CRM disagree - flagged,
+    never fixed), a lump is reduced by what the CRM holds that month, and
+    a month with nothing left to add writes nothing. A month already
+    backfilled is REDONE, never refused (Vex 2026-11-05): the questions
+    come prefilled with what its logbook holds (its percentage, its
+    share, share / hours as the rate; the money note's figure named when
+    it disagrees) and the logbook's whole ## Sessions section is replaced
+    in one write (crm_records.replace_sessions), so the money never
+    doubles. Vex 2026-10-02, the August guest spot without the Mac."""
     if not _records_ready():
         return
     import re as _re
@@ -2472,16 +2522,21 @@ def moneybackfill(ym):
     prev = next((lb for lb in cr.records_notes()
                  if _re.sub(r"^(?:🎨|🏛️)\s*", "", (lb.get("title") or "")
                             .strip()).strip().lower() == want), None)
-    prev_total = prev_rate = None
+    prev_share = prev_rate = None
     prev_n = 0
+    pc = (prev.get("content") or "") if prev else ""
     if prev:
-        pc = prev.get("content") or ""
-        prev_total = cr._totals_raw(pc)[0] or None
+        # his share of what the logbook holds, each entry at its own
+        # percentage (the cut off = the whole amount is his)
+        prev_share = cr._share_raw(pc)
+        if prev_share is None:
+            prev_share = cr._totals_raw(pc)[0] or None
         prev_n = len(cr.ENTRY_RE.findall(pc))
         mins = cr.chair_minutes(pc)
-        if mins and prev_total:
-            prev_rate = round(prev_total / (mins / 60.0))
-    # the month's money note: cache first, then a live read of the list
+        if mins and prev_share:
+            prev_rate = round(prev_share / (mins / 60.0))
+    # the month's money note - HIS CUT per day: cache first, then a live
+    # read of the list
     pid = rl.MONEY_LIST
     pool = [t for k in ("all_tasks", "all_notes")
             for t in (cache_store.get(k) or []) if t.get("projectId") == pid]
@@ -2497,40 +2552,46 @@ def moneybackfill(ym):
         days = mb.parse_day_amounts(note.get("content") or "", year, month)
         hint = mb.note_total(note.get("title"), note.get("content") or "") \
             or (sum(days.values()) if days else None)
-    if prev_total:
-        dflt = prev_total
-        why = "as backfilled" + (f" · the money note says {hint:g}"
-                                 if hint and abs(hint - prev_total) >= 0.005
+    # the CRM's own days that month, in other logbooks than this one
+    taken = _backfill_taken(year, month,
+                            skip_tid=prev["id"] if prev else None)
+    # 🫵 FIRST: the shop's split that month (a guest spot is exactly
+    # "another shop") - the cut typed next is grossed up at it; the redo
+    # prefills the logbook's own, else the global cut; an answer that does
+    # not parse is the default offered
+    cut_dflt = (cr.last_cut(pc) if prev else None) or cr.cut_percent()
+    raw = _ask(f"{label} · what was your percentage?"
+               + (f" (OK = {cut_dflt:g}% · Esc cancels)" if cut_dflt
+                  else " (OK = all yours · Esc cancels)"),
+               default=f"{cut_dflt:g}" if cut_dflt else "")
+    if raw is None:
+        _crm_say("Cancelled")
+        return
+    cut = (cr.parse_cut(raw) if raw.strip() else None) or cut_dflt
+    # his CUT for the month - the figure the money note tracks
+    if prev_share:
+        dflt = prev_share
+        why = "as backfilled" + (f" · the money note says {mb.fmt_amount(hint)}"
+                                 if hint and abs(hint - prev_share) >= 0.005
                                  else "")
     elif hint:
         dflt, why = hint, "from the money note"
     else:
         dflt, why = None, ""
-    raw = _ask(f"{label} · total money made?"
-               + (f" (OK = {dflt:g} {why})" if dflt else ""),
-               default=f"{dflt:g}" if dflt else "")
+    raw = _ask(f"{label} · your cut that month? (what you took home"
+               + (f" · OK = {mb.fmt_amount(dflt)} {why}" if dflt else "")
+               + " · Esc cancels)",
+               default=mb.fmt_amount(dflt) if dflt else "")
     if raw is None:
         _crm_say("Cancelled")
         return
-    total = mb.parse_amount(raw) if raw.strip() else dflt
-    if not total or total <= 0:
-        _crm_say("Cancelled · no total")
+    share = mb.parse_amount(raw) if raw.strip() else dflt
+    if not share or share <= 0:
+        _crm_say("Cancelled · no cut")
         return
-    # 🫵 the shop's split for that month (a guest spot is exactly "another
-    # shop"): the redo prefills the logbook's own, else the global cut
-    cut_dflt = (cr.last_cut(prev.get("content") or "") if prev else None) \
-        or cr.cut_percent()
-    raw = _ask(f"{label} · what was your percentage?"
-               + (f" (OK = {cut_dflt:g}%)" if cut_dflt else " (OK skips)"),
-               default=f"{cut_dflt:g}" if cut_dflt else "")
-    if raw is None:
-        _crm_say("Cancelled")
-        return
-    cut = cr.parse_cut(raw) if raw.strip() else cut_dflt
-    cut_bit = f" · 🫵 {total * cut / 100.0:g}€ ({cut:g}%)" if cut else ""
     rate_dflt = prev_rate or mb.DEFAULT_RATE
-    raw = _ask(f"{label} · about how much per hour? (OK = {rate_dflt:g}"
-               + (" as backfilled)" if prev_rate else ")"),
+    raw = _ask(f"{label} · about how much per hour for you? (OK = 🫵 "
+               f"{rate_dflt:g}" + (" as backfilled)" if prev_rate else ")"),
                default=f"{rate_dflt:g}")
     if raw is None:
         _crm_say("Cancelled")
@@ -2538,13 +2599,39 @@ def moneybackfill(ym):
     rate = mb.parse_amount(raw) if raw.strip() else rate_dflt
     if not rate or rate <= 0:
         rate = mb.DEFAULT_RATE
-    entries, hours, mode = mb.plan_entries(year, month, total, rate,
-                                           days=days, today=today)
-    first = (f"Backfilled from the 💰 money note, hours set at ~{rate:g}€/h."
-             if mode == "days" else
-             f"Backfilled as one entry, hours set at ~{rate:g}€/h.")
-    how = (f"{len(entries)} days from the money note" if mode == "days"
-           else "one entry")
+    plan = mb.plan_entries(year, month, share, rate, days=days, today=today,
+                           pct=cut, taken=taken)
+    entries = plan.entries
+    kept = (f" · {prev_n} old entr{'y' if prev_n == 1 else 'ies'} kept"
+            if prev else "")
+    if not entries:
+        if plan.mode == "days":
+            _crm_say(f"🕰 {label} · every money-note day is already in the "
+                     f"CRM ({len(plan.skipped)}) · nothing added{kept}")
+        else:
+            _crm_say(f"🕰 {label} · the CRM already holds 🫵 "
+                     f"{mb.fmt_amount(plan.held)} of the "
+                     f"{mb.fmt_amount(share)} typed · nothing added{kept}")
+        return
+    total = sum(float(e[3]) for e in entries)
+    pct_bit = f" at 🫵 {cut:g}%" if cut else ""
+    first = (f"Backfilled from the 💰 money note{pct_bit}, hours set at "
+             f"🫵 ~{rate:g}€/h." if plan.mode == "days" else
+             f"Backfilled as one entry{pct_bit}, hours set at 🫵 ~{rate:g}€/h.")
+    how = (f"{len(entries)} day{'s' if len(entries) != 1 else ''} from the "
+           f"money note" if plan.mode == "days" else "one entry")
+    if plan.skipped:
+        how += f" · {len(plan.skipped)} already in the CRM"
+        diff = mb.differs(plan.skipped)
+        if diff:
+            how += (f" ({len(diff)} differ{'s' if len(diff) == 1 else ''}: "
+                    + ", ".join(_date(year, month, d).strftime("%-d %b")
+                                for d, _a, _b in diff) + ")")
+    elif plan.held:
+        how += f" · the CRM already held 🫵 {mb.fmt_amount(plan.held)}"
+    figures = (f"🫵 {mb.fmt_amount(plan.share)}€ · {mb.fmt_amount(total)}€ total"
+               + (f" ({cut:g}%)" if cut else "")
+               + f" · {how} · {plan.hours:g}h · 🫵 ~{rate:g}€/h")
     if prev:
         # the redo: the old entries go, the new plan lands, ONE write
         try:
@@ -2555,8 +2642,7 @@ def moneybackfill(ym):
         except Exception as e:
             _crm_say(f"🕰 {label} redo FAILED: {type(e).__name__}: {e}")
             return
-        _crm_say(f"🕰 {label} backfilled again · {total:g}€{cut_bit} · {how} · "
-                 f"{hours:g}h · ~{rate:g}€/h · {prev_n} old "
+        _crm_say(f"🕰 {label} backfilled again · {figures} · {prev_n} old "
                  f"entr{'y' if prev_n == 1 else 'ies'} replaced")
         return
     cust = next((c for c in cr.records_notes(areas.CUSTOMER_TAG)
@@ -2572,8 +2658,7 @@ def moneybackfill(ym):
                           charged=amt, text=first if i == 0 else "", when=day,
                           cut=cut)
     cr.finish_logbook(areas.RECORDS_ID, lb["id"], when=entries[-1][0])
-    _crm_say(f"🕰 {label} backfilled · {total:g}€{cut_bit} · {how} · "
-             f"{hours:g}h · ~{rate:g}€/h")
+    _crm_say(f"🕰 {label} backfilled · {figures}")
 
 
 def _media_selected():

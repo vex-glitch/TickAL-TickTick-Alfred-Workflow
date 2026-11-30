@@ -5,8 +5,10 @@ network) and the browse month picker (ctx:crmmoney:backfill).
 
 Vex 2026-10-02: a guest-spot month without the Mac left August at one
 session; the hand fix was a logbook with one entry per day from the 💰
-money note at ~75€/h. This pins that as the verb: pick the month, type
-the total (prefilled from the note), type the rate, one archived logbook.
+money note at ~75€/h. This pins that as the verb: pick the month, answer
+the percentage, your cut (prefilled from the note - the note holds HIS
+CUT, Vex 2026-11-30, so the amounts are grossed up) and your rate, one
+archived logbook; the CRM's own days are skipped.
 Run: python3 tests/test_money_backfill.py
 """
 if __name__ != "__main__":      # imported by unittest: tests/harness.py
@@ -58,24 +60,50 @@ else:
     check("no total at all → None", mb.note_total("2026 August", "nothing") is None)
     check("a day the month does not have is ignored", mb.parse_day_amounts("* 31st - 50", 2026, 9) == {})
     check("dash bullets and no weekday read too", mb.parse_day_amounts("- 4th - 90\n* 5th Tue - 10", 2026, 8) == {4: 90, 5: 10})
+    # the real November 2026 note, verbatim: ISO day lines, a bullet, blank days, highlighted week sums
+    NOV = ("- 2026-11-01 Sun • 0\n=={#FFE500}**W1\\=0**==\n---\n- 2026-11-02 Mon • 0\n- 2026-11-06 Fri • 0\n- 2026-11-07 Sat • 310\n- 2026-11-08 Sun • \n"
+           "=={#FFE500}**W2\\=310**==\n---\n- 2026-11-14 Sat • 225\n=={#FFE500}**W3\\=225**==\n---\n- 2026-11-16 Mon • 250\n- 2026-11-17 Tue • 150\n"
+           "- 2026-11-20 Fri • 115\n- 2026-11-21 Sat • 165\n- 2026-11-22 Sun • 150\n=={#FFE500}**W4\\=**===={#FFE500}830==\n---\n- 2026-11-23 Mon • 120\n"
+           "- 2026-11-24 Tue • 90\n- 2026-11-25 Wed • 85\n- 2026-11-26 Thu • 180\n- 2026-11-27 Fri • \n=={#FFE500}**W5\\=**===={#FFE500}475==\n---\n- 2026-11-30 Mon • \n**W6\\=**")
+    nov = mb.parse_day_amounts(NOV, 2026, 11)
+    check("ISO day lines ('- 2026-11-07 Sat • 310') read: 11 money days adding up to the title's 1,840", len(nov) == 11 and sum(nov.values()) == 1840 and nov[7] == 310 and nov[26] == 180, nov)
+    check("blank days, zero days and the week sums never read as days", 830 not in nov.values() and 475 not in nov.values() and 1 not in nov and 8 not in nov, nov)
+    check("an ISO line of another month is ignored", mb.parse_day_amounts("- 2026-10-31 Sat • 500\n- 2026-11-03 Tue • 40", 2026, 11) == {3: 40})
+    check("both shapes in one note add up", mb.parse_day_amounts("* 3rd Mon - 275\n- 2026-08-04 Tue • 160", 2026, 8) == {3: 275, 4: 160})
 
     # ── typed amounts ──────────────────────────────────────────────────
     check("3490 / 3490€ / 3 490 / 3.490,50", [mb.parse_amount(x) for x in ("3490", "3490€", "3 490", "3.490,50")] == [3490, 3490, 3490, 3490.5])
     check("'75,5' is 75.5 and garbage is None", mb.parse_amount("75,5") == 75.5 and mb.parse_amount("abc") is None)
+    check("'1,840' / '2,550' / '1.840' are thousands, '1,250.50' a US decimal", [mb.parse_amount(x) for x in ("1,840", "2,550", "1.840", "1,250.50", "2,5", "250.50")] == [1840, 2550, 1840, 1250.5, 2.5, 250.5], [mb.parse_amount(x) for x in ("1,840", "2,550", "1.840", "1,250.50", "2,5", "250.50")])
+    check("note total: the title's '1,840' reads 1840 (it read 1.84 until 2026-11-30: the October 2.55€ logbook)", mb.note_total("2026 November • MT - 1,840", "") == 1840 and mb.note_total("2026 October • MT - 2,550", "") == 2550)
+    check("gross: 310 at 50% → 620, 115 at 60% → 191.67, no percentage or 100% → his cut IS the total", mb.gross(310, 50) == 620 and mb.gross(115, 60) == 191.67 and mb.gross(100, None) == 100 and mb.gross(100, 100) == 100 and mb.gross(None, 50) is None)
+    check("fmt_amount: plain numbers, never scientific, no dangling zero", mb.fmt_amount(2550.0) == "2550" and mb.fmt_amount(191.666) == "191.67" and mb.fmt_amount(1234567.5) == "1234567.5" and mb.fmt_amount(2.5) == "2.5")
 
     # ── the plan ───────────────────────────────────────────────────────
-    entries, hours, mode = mb.plan_entries(2026, 8, 3490, 75, days=days, today=TODAY)
-    check("days mode when the note carries the total", mode == "days" and len(entries) == 18)
+    plan = mb.plan_entries(2026, 8, 3490, 75, days=days, today=TODAY, pct=50)
+    entries, hours, mode = plan.entries, plan.hours, plan.mode
+    check("days mode when the note carries the cut", mode == "days" and len(entries) == 18)
     check("S1..S18 by date", [e[1] for e in entries] == [f"S{i}" for i in range(1, 19)] and entries[0][0] == "2026-08-01" and entries[-1][0] == "2026-08-30")
-    check("quarter-hour durations in the entry shape", entries[0][2] == "0h15" and entries[13][2] == "6h30", [e[2] for e in entries])
-    check("amounts as typed, no symbol", entries[13][3] == "490")
-    check("46.5h over the month, so ~75€/h", hours == 46.5, hours)
-    e2, h2, m2 = mb.plan_entries(2026, 8, 3000, 75, days=days, today=TODAY)
-    check("note disagrees with the typed total → one lump entry on the last day", m2 == "lump" and e2 == [("2026-08-31", "S1", "40h00", "3000")], e2)
-    e3, h3, m3 = mb.plan_entries(2026, 8, 3490, 75, days={}, today=TODAY)
-    check("no note → one lump entry", m3 == "lump" and e3[0][3] == "3490" and h3 == 46.5, (e3, h3))
-    e4, _h4, _m4 = mb.plan_entries(2026, 10, 600, 100, days={}, today=TODAY)
-    check("the current month lands on today, not its last day", e4[0][0] == "2026-10-02", e4)
+    check("quarter-hour durations in the entry shape, hours = cut / rate", entries[0][2] == "0h15" and entries[13][2] == "6h30", [e[2] for e in entries])
+    check("amounts GROSSED UP at the percentage: the 22nd's 490 cut is a 980 charge", entries[13][3] == "980" and entries[0][3] == "40", (entries[13], entries[0]))
+    check("46.5h over the month, so 🫵 ~75€/h; the plan's share is the note's cut, nothing held by the CRM", hours == 46.5 and plan.share == 3490 and plan.held == 0 and plan.skipped == [], (hours, plan.share, plan.held))
+    p2 = mb.plan_entries(2026, 8, 3000, 75, days=days, today=TODAY, pct=50)
+    check("note disagrees with the typed cut → one lump entry on the last day, grossed up", p2.mode == "lump" and p2.entries == [("2026-08-31", "S1", "40h00", "6000")] and p2.share == 3000, p2.entries)
+    p3 = mb.plan_entries(2026, 8, 3490, 75, days={}, today=TODAY, pct=50)
+    check("no note → one lump entry", p3.mode == "lump" and p3.entries[0][3] == "6980" and p3.hours == 46.5, (p3.entries, p3.hours))
+    p4 = mb.plan_entries(2026, 10, 600, 100, days={}, today=TODAY)
+    check("the current month lands on today, not its last day; no percentage = his cut is the total", p4.entries[0][0] == "2026-10-02" and p4.entries[0][3] == "600", p4.entries)
+    # the CRM's own days stay the CRM's
+    p5 = mb.plan_entries(2026, 8, 3490, 75, days=days, today=TODAY, pct=50, taken={22: 490.0, 23: 100.0, 6: 50.0})
+    check("a note day the CRM already holds is skipped, the rest renumbered S1..S16", len(p5.entries) == 16 and [e[1] for e in p5.entries] == [f"S{i}" for i in range(1, 17)] and not any(e[0] in ("2026-08-22", "2026-08-23") for e in p5.entries), [e[0] for e in p5.entries])
+    check("the skipped days are reported with both figures; the plan's share is what is added; held = the CRM's whole month", p5.skipped == [(22, 490, 490.0), (23, 380, 100.0)] and p5.share == 3490 - 490 - 380 and p5.held == 640.0, (p5.skipped, p5.share, p5.held))
+    check("differs: only the day where the note's cut and the CRM's share disagree", mb.differs(p5.skipped) == [(23, 380, 100.0)], mb.differs(p5.skipped))
+    p6 = mb.plan_entries(2026, 8, 3000, 75, days=days, today=TODAY, pct=50, taken={5: 500.0})
+    check("a lump is reduced by what the CRM already holds that month", p6.mode == "lump" and p6.entries == [("2026-08-31", "S1", "33h15", "5000")] and p6.share == 2500 and p6.held == 500, p6)
+    p7 = mb.plan_entries(2026, 8, 400, 75, days={}, today=TODAY, pct=50, taken={5: 500.0})
+    check("the CRM already holds more than the cut typed → nothing to add", p7.entries == [] and p7.share == 0 and p7.held == 500, p7)
+    p8 = mb.plan_entries(2026, 8, 3490, 75, days=days, today=TODAY, pct=50, taken=dict(days))
+    check("every note day already in the CRM → nothing to add, all 18 reported", p8.entries == [] and len(p8.skipped) == 18 and p8.mode == "days", (p8.entries, len(p8.skipped)))
     check("a tiny amount is still a quarter hour", mb.quarter_hours(1, 75) == 0.25 and mb.duration_str(0.25) == "0h15")
     check("2.25h → 2h15, 5h → 5h00", mb.duration_str(2.25) == "2h15" and mb.duration_str(5) == "5h00")
     check("month choices: this month first, 25 rows, year rolls", mb.month_choices(TODAY)[:3] == [(2026, 10), (2026, 9), (2026, 8)] and len(mb.month_choices(TODAY)) == 25 and (2025, 12) in mb.month_choices(TODAY))
@@ -123,44 +151,55 @@ else:
 
     log = run("2026-08", ["", "", ""])      # OK through all three questions
     asks = [x for x in log if x[0] == "ask"]
-    check("the total question is prefilled from the money note", asks[0][2] == "3490" and "3490" in asks[0][1], asks)
-    check("🫵 the percentage question comes second, prefilled with the global cut", "percentage" in asks[1][1] and asks[1][2] == "50" and "(OK = 50%)" in asks[1][1], asks)
-    check("the rate question defaults to 75", asks[2][2] == "75", asks)
+    check("🫵 the percentage question comes FIRST, prefilled with the global cut", "percentage" in asks[0][1] and asks[0][2] == "50" and "(OK = 50%" in asks[0][1], asks)
+    check("the cut question is prefilled from the money note and says so", "your cut" in asks[1][1] and asks[1][2] == "3490" and "3490 from the money note" in asks[1][1], asks)
+    check("the rate question is HIS rate and defaults to 75", "per hour for you" in asks[2][1] and asks[2][2] == "75", asks)
     check("the Guest spot customer is created when missing", ("cust", "Guest spot") in log)
     check("the logbook is born 'August 2026' started on the first money day", ("logbook", "c1", "August 2026", "2026-08-01") in log, log)
     check("the 🎬 ➖ header is written", ("update", "lb1", True) in log)
     ents = [x for x in log if x[0] == "entry"]
     check("18 entries, one per money day, S1..S18", len(ents) == 18 and [e[2] for e in ents] == [f"S{i}" for i in range(1, 19)], ents[:3])
     check("only the first entry carries the explanation", [e[5] for e in ents] == [True] + [False] * 17)
-    check("the 22nd reads 6h30 · 490, at the 50% answered", ("entry", "2026-08-22", "S14", "6h30", "490", False, 50.0) in log)
+    check("the 22nd reads 6h30 · 980 (the note's 490 cut grossed up), at the 50% answered", ("entry", "2026-08-22", "S14", "6h30", "980", False, 50.0) in log, [x for x in log if x[0] == "entry"][13:14])
     check("finished on the last money day", ("finish", "lb1", "2026-08-30") in log)
     say = [x for x in log if x[0] == "say"][-1][1]
-    check("the toast says what landed, his share beside the total", "Aug 2026 backfilled" in say and "3490€ · 🫵 1745€ (50%)" in say and "18 days" in say and "46.5h" in say and "75€/h" in say, say)
+    check("the toast says what landed: his cut first, the charged total after", "Aug 2026 backfilled" in say and "🫵 3490€ · 6980€ total (50%)" in say and "18 days from the money note" in say and "46.5h" in say and "🫵 ~75€/h" in say, say)
     check("no live read when the cache holds the note", not any(x[0] == "live" for x in log))
-
-    log = run("2026-08", ["2000", "", "100"])   # typed total disagrees with the note
-    ents = [x for x in log if x[0] == "entry"]
-    check("a total the note does not carry → one lump entry at the typed rate", ents == [("entry", "2026-08-31", "S1", "20h00", "2000", True, 50.0)], ents)
-
-    MONEY_NOTES.clear()
-    log = run("2026-07", ["1500", "", ""])     # no note anywhere
-    check("no note: the cache miss is followed by ONE live read of the money list", [x for x in log if x[0] == "live"] == [("live", "6a4bd07e4e3c910368319b6d")])
-    asks = [x for x in log if x[0] == "ask"]
-    check("no note: the total question has no prefill", asks[0][2] == "", asks)
-    ents = [x for x in log if x[0] == "entry"]
-    check("no note: one entry on the month's last day, 20h at 75", ents == [("entry", "2026-07-31", "S1", "20h00", "1500", True, 50.0)], ents)
-    log = run("2026-07", ["1500", "60", ""])  # a typed percentage
+    # the CRM already holds two of the note's days: one agreeing, one not
+    NOTES.append({"id": "s22", "projectId": "arch", "title": "🏛️ Someone • Thing", "tags": [areas.ARCHIVE_TAG],
+                  "content": "👤 x · Started 2026-08-22 · Finished 2026-08-22\nPaid: 980€ · 1 session\n\n## Sessions\n\n### 2026-08-22 · S1 · 6h · 980 · 🫵 50%\n\n## Notes\n"})
+    NOTES.append({"id": "s23", "projectId": "arch", "title": "🏛️ Other • Thing", "tags": [areas.ARCHIVE_TAG],
+                  "content": "👤 x · Started 2026-08-23 · Finished 2026-08-23\nPaid: 100€ · 1 session\n\n## Sessions\n\n### 2026-08-23 · S1 · 2h · 100\n\n## Notes\n"})
+    log = run("2026-08", ["", "", ""])
     ents = [x for x in log if x[0] == "entry"]
     say = [x for x in log if x[0] == "say"][-1][1]
-    check("a typed percentage lands on the entry and in the toast", ents and ents[0][6] == 60.0 and "🫵 900€ (60%)" in say, (ents, say))
-    log = run("2026-07", ["1500", "abc", ""])
+    check("the CRM's own days are skipped: 16 entries, the 22nd and 23rd left to the CRM", len(ents) == 16 and not any(e[1] in ("2026-08-22", "2026-08-23") for e in ents) and [e[2] for e in ents] == [f"S{i}" for i in range(1, 17)], [e[1] for e in ents])
+    check("the toast names the skipped days and the one that differs (note 380 · CRM 🫵 50)", "16 days from the money note · 2 already in the CRM (1 differs: 23 Aug)" in say and "🫵 2620€ · 5240€ total (50%)" in say, say)
+    NOTES[:] = [n for n in NOTES if n["id"] not in ("s22", "s23")]
+
+    log = run("2026-08", ["", "2000", "100"])   # typed total disagrees with the note
     ents = [x for x in log if x[0] == "entry"]
-    check("a percentage that does not parse → the entry inherits (no segment)", ents and ents[0][6] is None, ents)
+    check("a cut the note does not carry → one lump entry at the typed rate, grossed up", ents == [("entry", "2026-08-31", "S1", "20h00", "4000", True, 50.0)], ents)
+
+    MONEY_NOTES.clear()
+    log = run("2026-07", ["", "1500", ""])     # no note anywhere
+    check("no note: the cache miss is followed by ONE live read of the money list", [x for x in log if x[0] == "live"] == [("live", "6a4bd07e4e3c910368319b6d")])
+    asks = [x for x in log if x[0] == "ask"]
+    check("no note: the cut question has no prefill", asks[1][2] == "" and "money note" not in asks[1][1], asks)
+    ents = [x for x in log if x[0] == "entry"]
+    check("no note: one entry on the month's last day, 20h at 🫵 75, the 1500 cut a 3000 charge", ents == [("entry", "2026-07-31", "S1", "20h00", "3000", True, 50.0)], ents)
+    log = run("2026-07", ["60", "1500", ""])  # a typed percentage
+    ents = [x for x in log if x[0] == "entry"]
+    say = [x for x in log if x[0] == "say"][-1][1]
+    check("a typed percentage lands on the entry, grosses the cut up and shows in the toast", ents and ents[0][6] == 60.0 and ents[0][4] == "2500" and "🫵 1500€ · 2500€ total (60%)" in say, (ents, say))
+    log = run("2026-07", ["abc", "1500", ""])
+    ents = [x for x in log if x[0] == "entry"]
+    check("a percentage that does not parse → the default offered applies (50)", ents and ents[0][6] == 50.0 and ents[0][4] == "3000", ents)
 
     log = run("2026-07", [None])
-    check("Esc on the total cancels, nothing written", ("say", "Cancelled") in log and not any(x[0] in ("cust", "logbook", "entry") for x in log))
+    check("Esc on the percentage cancels, nothing written", ("say", "Cancelled") in log and not any(x[0] in ("cust", "logbook", "entry") for x in log))
     log = run("2026-07", ["", ""])
-    check("empty total with no note cancels", any(x[0] == "say" and "no total" in x[1] for x in log) and not any(x[0] == "entry" for x in log))
+    check("empty cut with no note cancels", any(x[0] == "say" and "no cut" in x[1] for x in log) and not any(x[0] == "entry" for x in log))
     log = run("2099-01", [])
     check("a future month is refused", any("not happened" in x[1] for x in log if x[0] == "say"))
     log = run("2026-13", [])
@@ -173,41 +212,41 @@ else:
     NOTES.append({"id": "old", "projectId": "arch", "title": "🏛️ Guest spot • July 2026", "tags": [areas.ARCHIVE_TAG], "content": OLD})
     _REAL_REPLACE = cr.replace_sessions
     cr.replace_sessions = lambda pid, tid, body, started=None, finished=None: (LOG.append(("replace", pid, tid, body, started, finished)) or ("", "1800€", 1))
-    log = run("2026-07", ["1800", "", "90"])
+    log = run("2026-07", ["", "1080", "90"])
     asks = [x for x in log if x[0] == "ask"]
-    check("redo: the total question is prefilled with what the logbook holds", asks[0][2] == "1500" and "as backfilled" in asks[0][1] and "money note" not in asks[0][1], asks)
-    check("redo: the percentage question is prefilled with the logbook's own 🫵", "percentage" in asks[1][1] and asks[1][2] == "60", asks)
-    check("redo: the rate question is prefilled with the logbook's own rate (1500 / 20h)", asks[2][2] == "75" and "as backfilled" in asks[2][1], asks)
+    check("redo: the percentage question is prefilled with the logbook's own 🫵", "percentage" in asks[0][1] and asks[0][2] == "60", asks)
+    check("redo: the cut question is prefilled with the logbook's SHARE (60% of 1500)", asks[1][2] == "900" and "as backfilled" in asks[1][1] and "money note" not in asks[1][1], asks)
+    check("redo: the rate question is prefilled with the logbook's own 🫵 rate (900 / 20h)", asks[2][2] == "45" and "as backfilled" in asks[2][1], asks)
     rep = [x for x in log if x[0] == "replace"]
-    check("redo: ONE write replaces the Sessions section, Started/Finished restamped, the 🫵 kept",
-          rep == [("replace", "arch", "old", "### 2026-07-31 · S1 · 20h00 · 1800 · 🫵 60%\nBackfilled as one entry, hours set at ~90€/h.", "2026-07-31", "2026-07-31")], rep)
+    check("redo: ONE write replaces the Sessions section, Started/Finished restamped, the 🫵 kept, the 1080 cut a 1800 charge at 12h",
+          rep == [("replace", "arch", "old", "### 2026-07-31 · S1 · 12h00 · 1800 · 🫵 60%\nBackfilled as one entry at 🫵 60%, hours set at 🫵 ~90€/h.", "2026-07-31", "2026-07-31")], rep)
     check("redo: nothing created, nothing appended, nothing re-finished", not any(x[0] in ("cust", "logbook", "entry", "finish") for x in log), log)
     say = [x for x in log if x[0] == "say"][-1][1]
-    check("redo: the toast says again + what was replaced", "Jul 2026 backfilled again" in say and "1 old entry replaced" in say and "1800€" in say and "90€/h" in say, say)
+    check("redo: the toast says again + what was replaced", "Jul 2026 backfilled again" in say and "1 old entry replaced" in say and "🫵 1080€ · 1800€ total (60%)" in say and "🫵 ~90€/h" in say, say)
     log = run("2026-07", ["", "", ""])       # OK through all three: the old figures again
     rep = [x for x in log if x[0] == "replace"]
     check("redo: OK-OK-OK rewrites the same figures (a no-op redo is harmless)", rep and rep[0][3].startswith("### 2026-07-31 · S1 · 20h00 · 1500 · 🫵 60%"), rep)
-    log = run("2026-07", ["", "70", ""])
+    log = run("2026-07", ["70", "", ""])
     rep = [x for x in log if x[0] == "replace"]
-    check("redo: a new percentage replaces the old one on the entries", rep and "· 🫵 70%" in rep[0][3] and "60%" not in rep[0][3], rep)
+    check("redo: a new percentage replaces the old one on the entries and regrosses the same cut (900 at 70% = 1285.71)", rep and "· 1285.71 · 🫵 70%" in rep[0][3] and "60%" not in rep[0][3], rep)
     MONEY_NOTES[:] = [{"id": "mn1", "kind": "NOTE", "projectId": "6a4bd07e4e3c910368319b6d",
                        "title": "2026 August • MT - 3490", "content": AUG}]
     NOTES.append({"id": "aug", "projectId": "arch", "title": "🏛️ Guest spot • August 2026", "tags": [areas.ARCHIVE_TAG],
                   "content": OLD.replace("2026-07-31", "2026-08-31").replace("20h00 · 1500 · 🫵 60%", "40h00 · 3000").replace("1500€", "3000€")})
     log = run("2026-08", ["", "", ""])
     asks = [x for x in log if x[0] == "ask"]
-    check("redo: the money note's figure is named when it disagrees with the backfill", asks[0][2] == "3000" and "the money note says 3490" in asks[0][1], asks)
+    check("redo: the cut is prefilled with the logbook's share (3000 at the global 50) and the money note's figure is named when it disagrees", asks[1][2] == "1500" and "the money note says 3490" in asks[1][1], asks)
     rep = [x for x in log if x[0] == "replace"]
-    check("redo: OK keeps the backfilled 3000 (the note's days do not add up to it → one lump)", rep and rep[0][3].startswith("### 2026-08-31 · S1 · 40h00 · 3000"), rep)
-    log = run("2026-08", ["3490", "", ""])
+    check("redo: OK keeps the backfilled 1500 cut (the note's days do not add up to it → one lump of 3000 at 🫵 50%)", rep and rep[0][3].startswith("### 2026-08-31 · S1 · ") and "· 3000 · 🫵 50%" in rep[0][3], rep)
+    log = run("2026-08", ["", "3490", "75"])
     rep = [x for x in log if x[0] == "replace"]
-    check("redo: typing the note's total gives the 18 days again, each at the percentage (this logbook has none: the global 50)", rep and rep[0][3].count("### ") == 18 and rep[0][3].count("· 🫵 50%") == 18 and rep[0][4] == "2026-08-01" and rep[0][5] == "2026-08-30", rep and rep[0][3][:60])
+    check("redo: typing the note's cut gives the 18 days again, each grossed up at the percentage (this logbook has none: the global 50)", rep and rep[0][3].count("### ") == 18 and rep[0][3].count("· 🫵 50%") == 18 and "· 6h30 · 980 · 🫵 50%" in rep[0][3] and rep[0][4] == "2026-08-01" and rep[0][5] == "2026-08-30", rep and rep[0][3][:60])
     class _Boom(Exception):
         pass
     def _boom(*a, **k):
         raise _Boom("write boom")
     cr.replace_sessions = _boom
-    log = run("2026-07", ["1800", "", "90"])
+    log = run("2026-07", ["", "1080", "90"])
     check("redo: a failed write is a toast, nothing else written", any("redo FAILED" in x[1] for x in log if x[0] == "say") and not any(x[0] in ("cust", "logbook", "entry") for x in log), log)
     NOTES[:] = [n for n in NOTES if n["id"] != "aug"]
     MONEY_NOTES.clear()
@@ -225,21 +264,29 @@ else:
             return cls(2026, 10, 2)
     _real = _dt.date
     _dt.date = _Frozen
+    MONEY_NOTES[:] = [{"id": "mn1", "kind": "NOTE", "projectId": "6a4bd07e4e3c910368319b6d",
+                       "title": "2026 August • MT - 3,490", "content": AUG}]
+    _real_cs = browse.cache_store
+    browse.cache_store = _CS()
     try:
         rows = browse.render_crmmoney("backfill", "")
         home = browse.render_crmmoney("", "")
     finally:
         _dt.date = _real
+        browse.cache_store = _real_cs
+        MONEY_NOTES.clear()
     rows = [r for r in rows if r.get("uid") != "back"]
     check("picker: this month first, 25 months", rows[0]["uid"] == "bf-2026-10" and len(rows) == 25, [r["uid"] for r in rows[:3]])
     aug = next(r for r in rows if r["uid"] == "bf-2026-08")
     check("picker: a month shows what the CRM holds", "3490€" in aug["title"] and "1 session" in aug["title"] and "46.5h" in aug["title"], aug["title"])
+    check("picker: the money note's cut sits beside the CRM's figures (the title's '3,490' read right)", "💰 note 🫵 3490" in aug["title"], aug["title"])
+    check("picker: a month without a money note has no note chip", "💰 note" not in next(r for r in rows if r["uid"] == "bf-2026-09")["title"])
     check("picker: ⏎ fires the verb for that month", aug["arg"] == "xact:moneybackfill:2026-08")
     jul = next(r for r in rows if r["uid"] == "bf-2026-07")
     check("picker: a month already backfilled is marked, LIVE, and says what a redo replaces",
           "✅ backfilled" in jul["title"] and jul["valid"] is True and "redo" in jul["subtitle"] and "its 1 entry replaced" in jul["subtitle"]
           and jul["arg"] == "xact:moneybackfill:2026-07", jul)
-    check("picker: a month never backfilled says the first road", "backfilled" not in aug["title"] and aug["subtitle"] == "⏎ total → hourly rate → one archived logbook", aug)
+    check("picker: a month never backfilled says the first road", "backfilled" not in aug["title"] and aug["subtitle"] == "⏎ percentage → your cut → your rate → one archived logbook", aug)
     check("picker: dead chords pinned", all(r["mods"]["shift"]["valid"] is False and r["mods"]["alt"]["valid"] is False for r in rows))
     bf = next(r for r in home if r.get("uid") == "mo-backfill")
     last = [r for r in home if r.get("uid") != "back"][-1]

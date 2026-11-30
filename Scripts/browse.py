@@ -1470,6 +1470,23 @@ def _rate_chip(cr, hours, raw, money="", share=None):
     return out
 
 
+def _money_note_cut(year, month):
+    """The month's 💰 money-tracking note total off the cache - HIS CUT,
+    what he took home (the note's "MT - 1,840"), never the charged total
+    (Vex 2026-11-30). None without a note or a total."""
+    try:
+        import money_backfill as mb
+        import routine_link as rl
+        pool = [t for t in (cache_store.get("all_notes") or [])
+                if t.get("projectId") == rl.MONEY_LIST]
+        note, _newest = rl.money_note(pool, year, month)
+        if not note:
+            return None
+        return mb.note_total(note.get("title"), note.get("content") or "")
+    except Exception:
+        return None
+
+
 def render_crmmoney(sub, query):
     """💰 Vex's money screen: all-time totals first, then the year, the
     quarter, the month and the week, customers and tattoos below.
@@ -1637,17 +1654,24 @@ def render_crmmoney(sub, query):
             prev = done.get(mb.logbook_title(y, mo_).lower())
             old_n = (len(cr.ENTRY_RE.findall(prev.get("content") or ""))
                      if prev else 0)
+            # the 💰 money note's figure beside the CRM's: HIS CUT (Vex
+            # 2026-11-30), the comparison he made by hand
+            note_cut = _money_note_cut(y, mo_)
             rows.append(alfred.item(
                 uid=f"bf-{a.strftime('%Y-%m')}",
                 title=f"📅 {a.strftime('%b %Y')} · {money}"
                       f"{cr.cut_chip(raw, money, share=share)}"
                       f" · {n} session{'s' if n != 1 else ''}"
                       + _rate_chip(cr, hours, raw, money, share=share)
+                      + (f" · 💰 note 🫵 {mb.fmt_amount(note_cut)}"
+                         if note_cut else "")
                       + (" · ✅ backfilled" if prev else ""),
-                subtitle=(f"✅ backfilled · ⏎ redo: total → rate, its {old_n} "
+                subtitle=(f"✅ backfilled · ⏎ redo: percentage → your cut → "
+                          f"your rate, its {old_n} "
                           f"entr{'y' if old_n == 1 else 'ies'} replaced"
                           if prev else
-                          "⏎ total → hourly rate → one archived logbook"),
+                          "⏎ percentage → your cut → your rate → one "
+                          "archived logbook"),
                 arg=f"xact:moneybackfill:{a.strftime('%Y-%m')}",
                 valid=True, mods=_picker_mods()))
         return _done(rows)

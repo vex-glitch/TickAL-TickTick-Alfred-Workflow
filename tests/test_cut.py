@@ -150,6 +150,47 @@ else:
     content2, _m, _n, _t = cr.append_session(REC, "a1", "S5", "1h", "100", when="2026-10-29")
     check("no percentage given: a plain four-segment entry (inherits on read)", "### 2026-10-29 · S5 · 1h · 100\n" in content2 and " · 🫵 " not in content2.split("### 2026-10-29")[1].split("\n")[0], content2)
 
+    # ── 📕 Backlog import asks the percentage (Vex 2026-11-30: a private
+    # 100% job imported there read at the global 50) ─────────────────────
+    import xact                          # noqa: E402
+    ILOG, IANS = [], []
+    xact._records_ready = lambda: True
+    xact._crm_say = lambda msg: ILOG.append(("say", msg))
+    xact._choose_customer = lambda prompt: {"id": "c1", "title": "👤 Ana", "tags": [areas.CUSTOMER_TAG]}
+    xact._ask = lambda prompt, **kw: (ILOG.append(("ask", prompt, kw.get("default"))) or IANS.pop(0))
+    xact._ask_date = lambda prompt: "2026-11-14"
+    xact._dialog = lambda *a, **k: "Finished"
+    xact._record_by_id = lambda tid: None
+    xact.content_dest = lambda tid, mandatory=False: None
+    xact._eagle_archive_folder = lambda tid: None
+    xact._media_selected = lambda: False
+    cr.customer_display = lambda c: "Ana"
+    cr.create_logbook = lambda cust, tattoo, started=None, **kw: {"id": "lb1", "title": f"🎨 Ana • {tattoo}", "content": ""}
+    cr.append_session = lambda pid, tid, marker, duration="", charged="", text="", when=None, cut=None: (ILOG.append(("entry", when, marker, charged, cut)) or ("", "", 0, ""))
+    cr.finish_logbook = lambda pid, tid, when=None: ILOG.append(("finish", tid, when))
+
+    def imp(answers):
+        ILOG.clear(); IANS[:] = answers
+        xact.crmimport()
+        return list(ILOG)
+
+    log = imp(["Dve cure", "450", "", "1"])          # tattoo, total, percentage (OK), sessions
+    asks = [x for x in log if x[0] == "ask"]
+    check("backlog import: the 🫵 question follows the total, prefilled with the global 50", len(asks) == 4 and "percentage" in asks[2][1] and asks[2][2] == "50" and "Total paid" in asks[1][1], asks)
+    check("backlog import: blank OK = the global cut on the entry", ("entry", "2026-11-14", "S1", "450", 50.0) in log and ("finish", "lb1", "2026-11-14") in log, log)
+    log = imp(["Dve cure", "225", "100", "1"])
+    check("backlog import: a typed 100 lands on the entry (a private job, all his)", ("entry", "2026-11-14", "S1", "225", 100.0) in log, log)
+    log = imp(["Thing", "300", "abc", "2"])
+    check("backlog import: an answer that does not parse is the default offered", ("entry", "2026-11-14", "S2", "300", 50.0) in log, log)
+    log = imp(["Gift", "gift", "1"])
+    asks = [x for x in log if x[0] == "ask"]
+    check("backlog import: a gift asks no percentage and the entry carries none", len(asks) == 3 and not any("percentage" in a[1] for a in asks) and ("entry", "2026-11-14", "S1", "gift", None) in log, (asks, log))
+    log = imp(["Thing", "", "1"])
+    asks = [x for x in log if x[0] == "ask"]
+    check("backlog import: a skipped price asks no percentage", len(asks) == 3 and ("entry", "2026-11-14", "S1", "", None) in log, (asks, log))
+    log = imp(["Thing", "300", None])
+    check("backlog import: Esc on the percentage cancels, nothing created", ("say", "Cancelled · nothing created") in log and not any(x[0] in ("entry", "finish") for x in log), log)
+
     print(f"\n{COUNT[0] - len(FAILS)}/{COUNT[0]} ok")
     if FAILS:
         print("FAILED:", ", ".join(FAILS))
