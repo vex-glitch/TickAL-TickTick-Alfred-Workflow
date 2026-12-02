@@ -2351,9 +2351,12 @@ def crmperson(kind=""):
     _crm_say(f"{'🎣 Lead' if kind == 'Lead' else '👤 Customer'} {name} created")
 
 
-def _choose_customer(prompt="Which customer?"):
+def _choose_customer(prompt="Which customer?", contact=True):
     """choose-from-list over customers + leads, with a 🆕 New customer path.
-    Returns the customer dict, or None on cancel."""
+    Returns the customer dict, or None on cancel. contact=False = the quick
+    backlog road (Vex 2026-12-02: "skips contacts and everything else"): a
+    new name is created bare, the contact chain not asked - the card's
+    📞 ✉️ 🎂 📸 line stays empty until he fills it."""
     import areas
     import crm_records as cr
     NEW = "🆕 New customer"
@@ -2366,22 +2369,54 @@ def _choose_customer(prompt="Which customer?"):
     name = _ask("New customer - name?")
     if not (name or "").strip():
         return None
-    contact = _ask_contact_chain(name)
-    if contact is None:
+    if not contact:
+        return cr.create_customer(name)
+    fields = _ask_contact_chain(name)
+    if fields is None:
         return None
-    return cr.create_customer(name, *contact)
+    return cr.create_customer(name, *fields)
 
 
-def crmimport():
+_IMPORT_MODE_PROMPT = (
+    "📕 Backlog tattoo - quick or detailed?\n\n"
+    "Quick: customer → tattoo → total → 🫵 percentage → date.\n"
+    "Assumes finished · 1 session · 🎬 none (CRM only) · a new customer "
+    "without contact details.\n\n"
+    "Detailed: every question.")
+
+
+def crmimport(mode=""):
     """📕 Backlog: import an already-finished tattoo - archived logbook with
     one summary entry, NO calendar task. Sessions count rides the S<k> marker
-    (totals read count = max S-number)."""
+    (totals read count = max S-number).
+
+    FIRST question (Vex 2026-12-02: "a first prompt that asks me 'quick
+    entry' or 'detailed'. When I choose quick, it skips contacts and
+    everything else but customer, project name, date, charged and
+    percentage. It assumes tattoo is finished as well"): Quick asks the
+    customer (a 🆕 name created bare, no contact chain) → tattoo → total →
+    🫵 percentage (priced only, as before) → date, and ASSUMES the rest:
+    finished, one session (S1), 🎬 ➖ written explicitly (the at-birth Esc
+    default - a logbook is never born unclassified; the 🎬 picker on the
+    logbook changes the call later). Detailed is the whole chain as it
+    was. mode 'quick' | 'detailed' (xact:crmimport:quick) skips the dialog;
+    anything else asks, Quick the default button."""
     if not _records_ready():
         return
     import re as _re
     import areas
     import crm_records as cr
-    cust = _choose_customer("Backlog tattoo - which customer?")
+    mode = (mode or "").strip().lower()
+    if mode not in ("quick", "detailed"):
+        pick = _dialog(_IMPORT_MODE_PROMPT, ["Cancel", "Detailed", "Quick"],
+                       "Quick")
+        if pick == "":
+            _crm_say("Cancelled")
+            return
+        mode = pick.lower()
+    quick = mode == "quick"
+    cust = _choose_customer("Backlog tattoo - which customer?",
+                            contact=not quick)
     if cust is None:
         _crm_say("Cancelled")
         return
@@ -2404,21 +2439,25 @@ def crmimport():
             _crm_say("Cancelled · nothing created")
             return
         cut = (cr.parse_cut(raw) if raw.strip() else None) or d_cut
-    k_raw = _ask("How many sessions? (OK = 1 · Esc cancels)")
-    if k_raw is None:
-        _crm_say("Cancelled · nothing created")
-        return
-    m = _re.search(r"\d+", k_raw or "")
-    k = max(1, int(m.group(0))) if m else 1
+    k = 1                                   # quick: one session, unasked
+    if not quick:
+        k_raw = _ask("How many sessions? (OK = 1 · Esc cancels)")
+        if k_raw is None:
+            _crm_say("Cancelled · nothing created")
+            return
+        m = _re.search(r"\d+", k_raw or "")
+        k = max(1, int(m.group(0))) if m else 1
     when = _ask_date("When was it? Date or year (OK = today · Esc cancels)")
     if when == "CANCEL":
         _crm_say("Cancelled · nothing created")
         return
-    state = _dialog("Tattoo state?", ["Cancel", "Still active", "Finished"],
-                    "Finished")
-    if state == "":
-        _crm_say("Cancelled · nothing created")
-        return
+    state = "Finished"                      # quick: assumed, unasked
+    if not quick:
+        state = _dialog("Tattoo state?", ["Cancel", "Still active", "Finished"],
+                        "Finished")
+        if state == "":
+            _crm_say("Cancelled · nothing created")
+            return
     lb = cr.create_logbook(cust, tattoo, started=when)
     cr.append_session(areas.RECORDS_ID, lb["id"], f"S{k}",
                       charged=total, text="Backlog import.", when=when,
@@ -2430,16 +2469,21 @@ def crmimport():
         # Customers/ + a later move. Re-read so the tag is visible.
         cr.finish_logbook(areas.RECORDS_ID, lb["id"], when=when)
         lb = _record_by_id(lb["id"]) or lb
-    content_dest(lb["id"], mandatory=True)   # born classified (Vex rule)
+    # born classified (Vex rule): the picker, or quick's explicit ➖
+    content_dest(lb["id"], mandatory=True, preset="-" if quick else "")
     if state == "Finished":
         _eagle_archive_folder(lb["id"])   # safety net: a pre-existing
         #                                   folder adopted from Customers/
-    _crm_say(f"📕 {lb.get('title')} imported · {k} sessions"
-             + (" · archived" if state == "Finished" else ""))
+    _crm_say(f"📕 {lb.get('title')} imported"
+             + (" · quick" if quick else "")
+             + f" · {k} session{'s' if k != 1 else ''}"
+             + (" · archived" if state == "Finished" else "")
+             + (" · 🎬 ➖" if quick else ""))
     # ONE import verb (Vex rule): Photos selection → Finder → clipboard
     # and the stage from the archive tag live inside session_photos.
     # Gated on a real selection - a stray clipboard image must not ride
-    # a backlog import uninvited.
+    # a backlog import uninvited - in BOTH modes: a selection is his act,
+    # not a question.
     if _media_selected():
         session_photos(lb["id"])
 
@@ -3395,7 +3439,7 @@ def _content_retag(t, drop, add, **fields):
         cache_store.invalidate("all_tasks")
 
 
-def content_dest(log_tid, mandatory=False, back=""):
+def content_dest(log_tid, mandatory=False, back="", preset=""):
     """🎬 picker on a logbook: TV / FM / Studio / ➖ (third location
     Vex 2026-07-28). A dest writes the header line, ensures the Eagle
     folder (best-effort - field sticks even with Eagle asleep) and
@@ -3408,7 +3452,12 @@ def content_dest(log_tid, mandatory=False, back=""):
     classification the list REOPENS, one entry shorter, so 32 of them
     can be machine-gunned without re-navigating (Vex 2026-07-28).
     Esc is the way OUT of that loop - a cancel never reopens, which is
-    also why the at-birth call must never pass back."""
+    also why the at-birth call must never pass back.
+
+    preset='tv'|'fm'|'studio'|'-' = no picker, that dest written: the
+    quick backlog import's ➖ (Vex 2026-12-02) - the question is skipped
+    and the logbook is still born classified, with exactly what Esc at
+    birth would have written."""
     def _reenter():
         if back == "drain":
             crmbrowse("ctx:lbpick:cdest:unset")
@@ -3425,7 +3474,11 @@ def content_dest(log_tid, mandatory=False, back=""):
             "🏷 Studio - studio account", "➖ None - CRM only"]
     dflt = {"tv": OPTS[0], "fm": OPTS[1], "studio": OPTS[2],
             "-": OPTS[3]}.get(cur)
-    pick = _choose("🎬 Content potential?", OPTS, default=dflt)
+    if preset:
+        pick = {"tv": OPTS[0], "fm": OPTS[1],
+                "studio": OPTS[2]}.get(preset, OPTS[3])
+    else:
+        pick = _choose("🎬 Content potential?", OPTS, default=dflt)
     if pick is None:
         if not mandatory:
             _crm_say("Cancelled")
@@ -13534,7 +13587,7 @@ def main():
         elif verb == "crmperson":
             crmperson(rest)
         elif verb == "crmimport":
-            crmimport()
+            crmimport(rest)
         elif verb == "crmpast":
             crmpast(rest)
         elif verb == "crmsched":

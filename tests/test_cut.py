@@ -156,12 +156,12 @@ else:
     ILOG, IANS = [], []
     xact._records_ready = lambda: True
     xact._crm_say = lambda msg: ILOG.append(("say", msg))
-    xact._choose_customer = lambda prompt: {"id": "c1", "title": "👤 Ana", "tags": [areas.CUSTOMER_TAG]}
+    xact._choose_customer = lambda prompt, **kw: {"id": "c1", "title": "👤 Ana", "tags": [areas.CUSTOMER_TAG]}
     xact._ask = lambda prompt, **kw: (ILOG.append(("ask", prompt, kw.get("default"))) or IANS.pop(0))
     xact._ask_date = lambda prompt: "2026-11-14"
-    xact._dialog = lambda *a, **k: "Finished"
+    xact._dialog = lambda prompt, *a, **k: "Detailed" if "quick or detailed" in prompt else "Finished"   # the 2026-12-02 first prompt, then the state
     xact._record_by_id = lambda tid: None
-    xact.content_dest = lambda tid, mandatory=False: None
+    xact.content_dest = lambda tid, mandatory=False, **kw: None
     xact._eagle_archive_folder = lambda tid: None
     xact._media_selected = lambda: False
     cr.customer_display = lambda c: "Ana"

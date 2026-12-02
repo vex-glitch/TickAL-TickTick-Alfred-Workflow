@@ -4027,7 +4027,8 @@ def render_crmback(query):
         return add_back(gate, "ctx:crmhub")
     rows = [
         alfred.item(uid="back-import", title="📕 Import finished tattoo",
-                    subtitle="Customer → name → total → sessions → archived",
+                    subtitle="Quick or detailed · customer → name → total "
+                             "→ 🫵 % → date",
                     arg="xact:crmimport", mods=_picker_mods()),
         alfred.item(uid="back-past", title="🕰 Log past session",
                     subtitle="Pick logbook → date + the usual questions",
