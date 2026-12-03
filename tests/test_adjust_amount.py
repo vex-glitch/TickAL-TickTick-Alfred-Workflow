@@ -152,8 +152,28 @@ else:
     check("Esc on that picker keeps everything", not api.writes and says(log) == ["Cancelled · amount kept"], says(log))
     log = run("lb1:2026-11-15:S1", [])
     check("an entry the note does not hold: an honest toast, no question", not api.writes and not [x for x in log if x[0] == "ask"] and says(log) == ["💶 S1 on 2026-11-15 is not in the logbook · run tsy"], says(log))
-    log = run("lb1:2026-11-14", [])
-    check("a verb without its three parts asks nothing and says so", not api.writes and says(log) == ["💶 No entry named · open it from a money row"], says(log))
+    # the hub road: a bare logbook, the verb picks the entry (Vex's screenshot
+    # of the hub: "Why is that option not here as a third row like photos and
+    # folders are?")
+    log = run("lb1", ["700"], pick=H2)
+    ch = [x for x in log if x[0] == "choose"]
+    check("a bare logbook with several entries: the picker lists every header line", ch == [("choose", "Which entry?", [H1, H2, H3, H4])], ch)
+    check("…the picked one changes, the figure keeps its symbol, the toast names it", api.writes and "### 2026-11-21 · S2 · 3h · 700€ · 🫵 60%" in api.writes[0][3] and says(log) == ["💶 S2 · 600€ → 700€ · Paid 1300€ · 2 sessions"], (api.writes, says(log)))
+    log = run("lb1", [], pick=None)
+    check("Esc on that picker keeps everything", not api.writes and says(log) == ["Cancelled · amount kept"], says(log))
+    log = run("lb1:2026-11-14", [], pick=None)
+    check("a date without a marker is the bare road (the picker), never a crash", ch and not api.writes and says(log) == ["Cancelled · amount kept"], says(log))
+    ONE = LB.replace(f"{H2}\nShading.\n\n{H3}\nDeposit.\n\n{H4}\nRest.\n\n", "")
+    LIVE["content"] = ONE
+    log = run("lb1", ["90"])
+    a = [x for x in log if x[0] == "ask"]
+    check("a bare logbook with ONE entry: no picker, straight to the prefilled question", not [x for x in log if x[0] == "choose"] and a == [("ask", "S1 · 2026-11-14 - charged? (now 450 · Esc keeps)", "450")] and api.writes and "### 2026-11-14 · S1 · 2h · 90\n" in api.writes[0][3], (a, api.writes))
+    LIVE["content"] = LB.split("## Sessions")[0] + "## Sessions\n\n## Notes\n"
+    log = run("lb1", [])
+    check("a logbook without entries: an honest toast", not api.writes and says(log) == ["💶 No entries in this logbook yet"], says(log))
+    LIVE["content"] = LB
+    log = run("", [])
+    check("no logbook at all: says so", not api.writes and says(log) == ["💶 No logbook named"], says(log))
     SRC = open(os.path.join(ROOT, "Scripts", "xact.py"), encoding="utf-8").read()
     MAIN = SRC[SRC.index("\ndef main():"):]
     check("main() dispatches xact:crmamount with its rest", re.search(r'elif verb == "crmamount":\n\s+crmamount\(rest\)', MAIN) is not None)
@@ -175,6 +195,23 @@ else:
     rows = browse.render_crmmoney("lb:lb1", "")
     lbe = [r for r in rows if str(r.get("uid", "")).startswith("lbe-")]
     check("lb: both ledger lines carry their entry, ⏎ still dead, ⌘ valid and announced", len(lbe) == 2 and all(not r["valid"] and r["mods"]["cmd"]["valid"] and "Adjust amount" in r["mods"]["cmd"]["subtitle"] for r in lbe) and [r["variables"]["entry_marker"] for r in lbe] == ["S1", "S2"] and all(r["variables"]["task_id"] == "lb1" for r in lbe), lbe)
+
+    # ── 5b. the logbook hub's third row ───────────────────────────────────
+    hub = browse.render_crmbook("lb1", "")
+    uids = [r.get("uid") for r in hub]
+    amt = next((r for r in hub if r.get("uid") == "bk-amount"), None)
+    check("the hub lists 💶 Adjust amount right under 📸 Photos and 🦅 Folders", uids[-3:] == ["bk-sessphotos", "bk-folders", "bk-amount"], uids)
+    check("…firing the bare verb, the logbook as its variables, the entries counted", amt is not None and amt["arg"] == "xact:crmamount:lb1" and amt["valid"] and amt["subtitle"] == "4 entries · pick one" and amt["variables"]["task_id"] == "lb1" and amt["mods"]["cmd"]["valid"], amt)
+    ONE_N = dict(LBN, content=LB.replace(f"{H2}\nShading.\n\n{H3}\nDeposit.\n\n{H4}\nRest.\n\n", ""))
+    cr.records_notes = lambda tag=None: [ONE_N]
+    hub = browse.render_crmbook("lb1", "")
+    amt = next((r for r in hub if r.get("uid") == "bk-amount"), None)
+    check("one entry: the row shows it", amt is not None and amt["subtitle"] == "S1 · 450", amt)
+    NONE_N = dict(LBN, content=LB.split("## Sessions")[0] + "## Sessions\n\n## Notes\n")
+    cr.records_notes = lambda tag=None: [NONE_N]
+    hub = browse.render_crmbook("lb1", "")
+    check("no entries: no row", not any(r.get("uid") == "bk-amount" for r in hub), [r.get("uid") for r in hub])
+    cr.records_notes = lambda tag=None: [LBN]
 
     # ── 6. the ⌘ menu: the row first, only when the row names an entry ────
     import actions                      # noqa: E402
@@ -205,7 +242,16 @@ else:
     check("a session row's ⌘ menu offers 💶 Adjust amount first after ↗️ Open, with the figure", adj is not None and titles[:2] == ["↗️ Open", "💶 Adjust amount"] and adj["subtitle"] == "S2 · 2026-11-21 · now 600€" and adj["arg"] == "xact:crmamount:lb1:2026-11-21:S2", (titles[:3], adj))
     check("…beside the logbook rows he knows (Photos, Folders)", "📸 Photos" in titles and "🦅 Folders" in titles, titles)
     items = menu(base)
-    check("a logbook row without an entry shows no Adjust row", not any(r["title"] == "💶 Adjust amount" for r in items), [r["title"] for r in items][:6])
+    adj = next((r for r in items if r["title"] == "💶 Adjust amount"), None)
+    check("a logbook row that names no entry still offers the row, bare verb, the entries counted", adj is not None and adj["arg"] == "xact:crmamount:lb1" and adj["subtitle"] == "4 entries · pick one", adj)
+    cache_store.set("all_notes", [ONE_N])
+    items = menu(base)
+    adj = next((r for r in items if r["title"] == "💶 Adjust amount"), None)
+    check("one entry on the logbook: the row shows it", adj is not None and adj["subtitle"] == "S1 · now 450" and adj["arg"] == "xact:crmamount:lb1", adj)
+    cache_store.set("all_notes", [NONE_N])
+    items = menu(base)
+    check("no entries: no row", not any(r["title"] == "💶 Adjust amount" for r in items), [r["title"] for r in items][:6])
+    cache_store.set("all_notes", [LBN])
     items = menu({**base, "entry_date": "2026-11-21", "entry_marker": "payment"})
     adj = next((r for r in items if r["title"] == "💶 Adjust amount"), None)
     check("two payments on a day: the row shows the first figure, the verb asks which", adj is not None and adj["subtitle"] == "payment · 2026-11-21 · now 100€", adj)

@@ -1095,6 +1095,12 @@ def entry_segs(header):
     return [s.strip() for s in (header or "")[4:].split("·")]
 
 
+def entry_headers(content):
+    """Every entry's FULL header line, in note order - the hub's 💶 Adjust
+    amount names no entry, so the verb offers these."""
+    return [m.group(0) for m in ENTRY_RE.finditer(content or "")]
+
+
 def entry_matches(content, date, marker):
     """The FULL header lines of the entries dated `date` wearing `marker`,
     in note order - how a money row names its entry (entry_date +

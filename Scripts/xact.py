@@ -3072,9 +3072,14 @@ def crmamount(rest):
     able to do that. When on that session row in money, one of the options
     along photos, folders and what we have should be adjust amount").
     rest = <log_tid>:<date>:<marker> - the identity a money row's
-    variables carry into ⌘ Actions (entry_date + entry_marker). The entry
-    is found on the LIVE note (cr.entry_matches; two payments on one day
-    are offered by their full header line), the question is prefilled
+    variables carry into ⌘ Actions (entry_date + entry_marker) - or a bare
+    <log_tid> from the logbook hub's own row and the ⌘ menu of any other
+    logbook row (Vex 2026-12-03, the hub screenshot: "Why is that option
+    not here as a third row like photos and folders are?"): then the
+    note's only entry is taken, several are offered by their full header
+    line. The entry is found on the LIVE note (cr.entry_matches /
+    entry_headers; two payments on one day are offered the same way), the
+    question is prefilled
     with the current figure, Esc or a blank or unchanged answer keeps it; a
     bare figure keeps the entry's own currency symbol and side, 'gift' and
     friends make the session gratis, a minus is a refund
@@ -3086,8 +3091,8 @@ def crmamount(rest):
     import crm_records as cr
     parts = (rest or "").split(":")
     log_tid, date, marker = (parts + ["", "", ""])[:3]
-    if not (log_tid and date and marker):
-        _crm_say("💶 No entry named · open it from a money row")
+    if not log_tid:
+        _crm_say("💶 No logbook named")
         return
     try:
         live = cr.get_note(log_tid)
@@ -3095,18 +3100,23 @@ def crmamount(rest):
         _crm_say(f"💶 Logbook not found · {type(e).__name__}")
         return
     content = cr._fresher_content(log_tid, live.get("content") or "")
-    heads = cr.entry_matches(content, date, marker)
+    named = bool(date and marker)
+    heads = (cr.entry_matches(content, date, marker) if named
+             else cr.entry_headers(content))
     if not heads:
-        _crm_say(f"💶 {marker} on {date} is not in the logbook · run tsy")
+        _crm_say(f"💶 {marker} on {date} is not in the logbook · run tsy"
+                 if named else "💶 No entries in this logbook yet")
         return
     head = heads[0]
     if len(heads) > 1:
-        pick = _choose(f"Which {marker} on {date}?", heads)
+        pick = _choose(f"Which {marker} on {date}?" if named
+                       else "Which entry?", heads)
         if pick is None:
             _crm_say("Cancelled · amount kept")
             return
         head = pick
     segs = cr.entry_segs(head)
+    date, marker = segs[0][:10], (segs[1] if len(segs) > 1 else "")
     old = segs[3] if len(segs) > 3 else "-"
     shown = old if old and old != "-" else "none"
     raw = _ask(f"{marker} · {date} - charged? (now {shown} · Esc keeps)",

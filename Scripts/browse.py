@@ -1438,10 +1438,32 @@ def render_crmbook(log_tid, query):
                     arg=f"xact:crmbrowse:ctx:lbeagle:{log_tid}:hub",
                     mods=_picker_mods()),
     ]
+    # 💶 the ONE verb that lives on the hub too (Vex 2026-12-03, screenshot
+    # of this screen: "Why is that option not here as a third row like
+    # photos and folders are?"): a wrong figure is fixed where he looks
+    # for it. The verb picks the entry when there are several.
+    amount_sub = _amount_hub_subtitle(cr, lb)
+    if amount_sub:
+        rows.append(alfred.item(
+            uid="bk-amount", title="💶 Adjust amount", subtitle=amount_sub,
+            arg=f"xact:crmamount:{log_tid}", mods=_picker_mods(),
+            variables=_record_vars(lb)))
     if query:
         rows = fuzz.filter_and_score(query, rows,
                                      key_fn=lambda x: x["title"]) or rows
     return add_back(rows, back)
+
+
+def _amount_hub_subtitle(cr, lb):
+    """The hub row's subtitle: 'S1 · 80€' for a logbook with one entry,
+    '3 entries · pick one' for several, '' for none (no row then)."""
+    ents = [s for s in cr._entries(lb.get("content") or "") if len(s) > 1]
+    if not ents:
+        return ""
+    if len(ents) == 1:
+        s = ents[0]
+        return f"{s[1]} · {s[3] if len(s) > 3 else '-'}"
+    return f"{len(ents)} entries · pick one"
 
 
 def _quarter_bounds(y, q):
