@@ -1090,6 +1090,66 @@ def _entries(content):
             for m in ENTRY_RE.finditer(content or "")]
 
 
+def entry_segs(header):
+    """A '### …' header line → its stripped segments (the _entries split)."""
+    return [s.strip() for s in (header or "")[4:].split("·")]
+
+
+def entry_matches(content, date, marker):
+    """The FULL header lines of the entries dated `date` wearing `marker`,
+    in note order - how a money row names its entry (entry_date +
+    entry_marker ride the row's variables into ⌘ Actions, 2026-12-03).
+    Usually one; two payments on one day are two, and the caller asks."""
+    out = []
+    for m in ENTRY_RE.finditer(content or ""):
+        segs = [s.strip() for s in m.group(1).split("·")]
+        if (segs[0][:10] == (date or "")[:10]
+                and (segs[1] if len(segs) > 1 else "") == (marker or "")):
+            out.append(m.group(0))
+    return out
+
+
+def recharge_seg(old, typed):
+    """The new charged segment for what he typed over the old one (💶
+    Adjust amount, Vex 2026-12-03): a gratis word as typed ('gift'), a
+    figure carrying its own symbol as typed ('300€', '$300'), a BARE
+    figure dressed in the old segment's symbol on the old side ('450€' +
+    '500' → '500€', '$450' + '500' → '$500', a bare old stays bare); a
+    minus is a refund. None when it does not read as an amount."""
+    s = (typed or "").strip().replace("\u2212", "-")
+    if not s:
+        return None
+    if is_gratis(s):
+        return s
+    if _num(s) is None:
+        return None
+    if re.fullmatch(r"-?[\d.,]+", s):
+        _v, sym, pre = _amount_of(["", "", "", old or ""])
+        if sym:
+            return f"{sym}{s}" if pre else f"{s}{sym}"
+    return s
+
+
+def set_entry_charged(content, header, charged):
+    """Rewrite the charged (4th) segment of ONE entry - `header` exactly as
+    entry_matches returned it - and recompute Paid. Every other segment
+    stays (the date, the marker, the duration, a 🫵 percentage); a header
+    short of four segments grows the slot. The line is matched WHOLE
+    (^…$), so a header that is a prefix of a longer one never touches it.
+    (new_content, old_seg), or None when the header is no longer in the
+    content (a stale screen)."""
+    pat = re.compile(rf"^{re.escape(header or '')}$", re.M)
+    if not header or not pat.search(content or ""):
+        return None
+    segs = entry_segs(header)
+    while len(segs) < 4:
+        segs.append("-")
+    old = segs[3]
+    segs[3] = _seg(charged)
+    new_head = "### " + " · ".join(segs)
+    return _set_paid_line(pat.sub(lambda _m: new_head, content, count=1)), old
+
+
 GRATIS_RE = re.compile(r"(?i)^(free|gift|gratis|friend|friends|🖤)$")
 
 

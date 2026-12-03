@@ -192,8 +192,8 @@ else:
     check("logbook screen: gratis minutes stay out of the rate (0.5h, not 1.5h)",
           "1.5h" not in head["title"], head["title"])
     check("logbook screen: entry rows carry their own rate",
-          by_uid(lb, "lbe-2026-10-01-S1")["subtitle"] == "2026-10-01 · 0.5h · ~300€/h"
-          and by_uid(lb, "lbe-2026-10-02-S2")["subtitle"] == "2026-10-02 · 1h",
+          by_uid(lb, "lbe-2026-10-01-S1")["subtitle"] == "2026-10-01 · 0.5h · ~300€/h  |  ⌘⚡"
+          and by_uid(lb, "lbe-2026-10-02-S2")["subtitle"] == "2026-10-02 · 1h  |  ⌘⚡",   # ⌘⚡ since 2026-12-03: 💶 Adjust amount
           [r["subtitle"] for r in lb])
     lbs = render("lbs")
     row = by_uid(lbs, "mo-l-lbx")

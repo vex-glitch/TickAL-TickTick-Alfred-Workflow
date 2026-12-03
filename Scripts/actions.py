@@ -606,9 +606,31 @@ def main():
         _entity = _is_logbook or _is_customer or _sess_done or _is_content
         _generic = not _entity
 
+        # 💶 Adjust amount (Vex 2026-12-03: "If I enter the amount on the
+        # tattoo/session wrong, there is no way to recover that"): a session
+        # row on the money screens names its entry - entry_date +
+        # entry_marker ride the row's variables - and only then does the
+        # logbook menu offer the fix, first, with the current figure shown.
+        _e_date = os.environ.get("entry_date", "")
+        _e_mark = os.environ.get("entry_marker", "")
+        _e_row = bool(_is_logbook and _e_date and _e_mark)
+        _e_now = ""
+        if _e_row:
+            try:
+                import crm_records as _cr4
+                _heads = _cr4.entry_matches((task or {}).get("content") or "",
+                                            _e_date, _e_mark)
+                _segs = _cr4.entry_segs(_heads[0]) if _heads else []
+                _e_now = _segs[3] if len(_segs) > 3 else "-"
+            except Exception:
+                _e_now = "?"
+
         entity_rows = []
         if _is_logbook:
             entity_rows = [
+                ("💶 Adjust amount", f"{_e_mark} · {_e_date} · now {_e_now}",
+                 f"xact:crmamount:{tid}:{_e_date}:{_e_mark}",
+                 "adjust amount fix wrong charged price correct money", _e_row),
                 (f"▶️ Schedule S{_n_next or ''}".rstrip(), "Add window prefilled · forecast asked",
                  f"xact:crmnew_go:session::{tid}", "schedule next session book", not _archived_lb),
                 ("📸 Photos", "Import · file a selection · browse",

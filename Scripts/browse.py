@@ -867,6 +867,16 @@ def _record_vars(note):
             "item_type": "note"}
 
 
+def _entry_vars(x):
+    """A session row's variables (an entries_detailed row): the logbook's,
+    so ⌘ Actions is the logbook menu, plus the entry it stands for -
+    entry_date + entry_marker - which puts 💶 Adjust amount on that menu
+    (Vex 2026-12-03: "If I enter the amount on the tattoo/session wrong,
+    there is no way to recover that")."""
+    return {**_record_vars(x["lb"]), "entry_date": x["date"],
+            "entry_marker": x["marker"]}
+
+
 # CRM chip legend (search-parity, mirrors display.py MOD_*): ⏎↗️ open in app
 # · ⏎⤵️ drill in Alfred · ⏎⚡ fire the flow · ⏎📅 schedule · ⏎✅ complete+log
 # · ⏎📝 log line · ⏎📋 copy · ⏎🔥 prep task · ⌘⚡ Actions · ⌥⤵️ hub · ⌃🔙
@@ -1798,9 +1808,10 @@ def render_crmmoney(sub, query):
                 title=f"{_entry_money_cut(x)} · {x['lb'].get('title') or ''}"
                       f" · {x['marker']}",
                 subtitle=f"{d.strftime('%a %d %b')}{_entry_rate(x)}"
-                         "  |  ⏎⤵️  ⌥⤵️",
+                         "  |  ⏎⤵️  ⌥⤵️  ⌘⚡",
                 arg=f"xact:crmbrowse:ctx:crmmoney:lb:{tid}",
-                mods={**_picker_mods(), "alt": _hub_alt(tid)}))
+                mods={**_picker_mods(), "alt": _hub_alt(tid)},
+                variables=_entry_vars(x)))
         # totals LAST, under the entries (Vex 2026-09-08: "in the last row
         # should be totals")
         rows.append(alfred.item(
@@ -1878,10 +1889,15 @@ def render_crmmoney(sub, query):
                              share=share))
         rows = []
         for x in det:
+            # ⏎ has nowhere to go on a line of the ledger; ⌘ is the logbook
+            # menu with 💶 Adjust amount first (the row names its entry)
             rows.append(alfred.item(
                 uid=f"lbe-{x['date']}-{x['marker']}",
                 title=f"{x['marker']} · {_entry_money_cut(x)}",
-                subtitle=f"{x['date']}{_entry_rate(x)}", valid=False))
+                subtitle=f"{x['date']}{_entry_rate(x)}  |  ⌘⚡", valid=False,
+                mods={"cmd": {"arg": "", "valid": True,
+                              "subtitle": "⌘ Actions · 💶 Adjust amount"}},
+                variables=_entry_vars(x)))
         # totals LAST (the wk: shape); ⏎ still drills the logbook hub
         rows.append(alfred.item(
             uid="lb-head", title=f"💰 {head}",

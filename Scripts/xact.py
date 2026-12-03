@@ -3066,6 +3066,74 @@ def crmpay(log_tid):
     _crm_say(f"💶 {amount} logged · {money} / {n} total")
 
 
+def crmamount(rest):
+    """💶 Adjust amount (Vex 2026-12-03: "If I enter the amount on the
+    tattoo/session wrong, there is no way to recover that. I should be
+    able to do that. When on that session row in money, one of the options
+    along photos, folders and what we have should be adjust amount").
+    rest = <log_tid>:<date>:<marker> - the identity a money row's
+    variables carry into ⌘ Actions (entry_date + entry_marker). The entry
+    is found on the LIVE note (cr.entry_matches; two payments on one day
+    are offered by their full header line), the question is prefilled
+    with the current figure, Esc or a blank or unchanged answer keeps it; a
+    bare figure keeps the entry's own currency symbol and side, 'gift' and
+    friends make the session gratis, a minus is a refund
+    (cr.recharge_seg). ONE segment rewritten (cr.set_entry_charged), Paid
+    recomputed, the customer bullet re-synced, the cache patched; the
+    notes and every money screen read the entries, so the fix flows."""
+    if not _records_ready():
+        return
+    import crm_records as cr
+    parts = (rest or "").split(":")
+    log_tid, date, marker = (parts + ["", "", ""])[:3]
+    if not (log_tid and date and marker):
+        _crm_say("💶 No entry named · open it from a money row")
+        return
+    try:
+        live = cr.get_note(log_tid)
+    except Exception as e:
+        _crm_say(f"💶 Logbook not found · {type(e).__name__}")
+        return
+    content = cr._fresher_content(log_tid, live.get("content") or "")
+    heads = cr.entry_matches(content, date, marker)
+    if not heads:
+        _crm_say(f"💶 {marker} on {date} is not in the logbook · run tsy")
+        return
+    head = heads[0]
+    if len(heads) > 1:
+        pick = _choose(f"Which {marker} on {date}?", heads)
+        if pick is None:
+            _crm_say("Cancelled · amount kept")
+            return
+        head = pick
+    segs = cr.entry_segs(head)
+    old = segs[3] if len(segs) > 3 else "-"
+    shown = old if old and old != "-" else "none"
+    raw = _ask(f"{marker} · {date} - charged? (now {shown} · Esc keeps)",
+               default="" if old == "-" else old)
+    if raw is None or not raw.strip() or raw.strip() == old:
+        _crm_say(f"💶 {marker} kept at {shown}")
+        return
+    new = cr.recharge_seg(old, raw)
+    if new is None:
+        _crm_say(f"💶 '{raw.strip()}' is not an amount · {marker} kept at {shown}")
+        return
+    res = cr.set_entry_charged(content, head, new)
+    if res is None:
+        _crm_say(f"💶 {marker} on {date} changed under you · run tsy")
+        return
+    new_content, _old = res
+    api = cr._api()
+    api.update_task(log_tid, live["projectId"], current=live,
+                    content=new_content)
+    cr._patch_cache(log_tid, content=new_content)
+    try:
+        cr.sync_customer_bullet({**live, "content": new_content})
+    except Exception:
+        pass
+    _crm_say(f"💶 {marker} · {shown} → {new} · Paid {cr.paid_summary(new_content)}")
+
+
 def crmedit(tid):
     """✏️ Open the note in Alfred's text view - the SAME editor as the ⌘
     Actions 📝 Note row, fired directly: write the act-again context file,
@@ -13725,6 +13793,8 @@ def main():
             crmcopy(rest)
         elif verb == "crmpay":
             crmpay(rest)
+        elif verb == "crmamount":
+            crmamount(rest)
         elif verb == "crmedit":
             crmedit(rest)
         elif verb == "crmaftercare":
