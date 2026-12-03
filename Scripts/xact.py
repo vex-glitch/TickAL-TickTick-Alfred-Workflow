@@ -1757,18 +1757,23 @@ def _record_by_id(tid):
         return None
 
 
-def _stamp_task_amount(pid, tid, title, charged):
-    """' [[300]]' on the session TASK (Vex 2026-12-03: "Once the session is
-    completed (or backfilled), in the name of the task, there should be
-    amount charged added as a number to the end ... [[300]]"):
-    cr.title_with_amount on the live task (update_task reads it live, the
-    cache row is a hint), the cache patched so the completion snapshot
-    that follows carries the new name. Returns the toast chip (' ·
-    [[300]]'); '' when there is no number or nothing changes; a failure is
-    a chip too, never a raise - the session is being logged."""
+def _stamp_task_amount(pid, tid, title, charged, percent):
+    """' [[80]]' on the session TASK - HIS CUT of what was charged (Vex
+    2026-12-03: "Once the session is completed (or backfilled), in the name
+    of the task, there should be amount charged added as a number to the
+    end ... [[300]]", then "When I said charged in the name [[160]], I
+    meant my cut. So [[80]]"): cr.cut_text(charged, percent), `percent` =
+    the percentage in force for the entry just written - his 🫵 answer,
+    else the logbook's last (cr.last_cut), the import's own, cr.header_cut
+    for an adjusted line; None = the cut is off and the whole figure is his
+    - worn through cr.title_with_amount on the live task (update_task reads
+    it live, the cache row is a hint), the cache patched so the completion
+    snapshot that follows carries the new name. Returns the toast chip (' ·
+    🫵 [[80]]'); '' when there is no number or nothing changes; a failure
+    is a chip too, never a raise - the session is being logged."""
     try:
         import crm_records as cr
-        new = cr.title_with_amount(title or "", charged)
+        new = cr.title_with_amount(title or "", cr.cut_text(charged, percent))
         if not new or new == (title or ""):
             return ""
         _api().update_task(tid, pid, title=new)
@@ -1777,7 +1782,7 @@ def _stamp_task_amount(pid, tid, title, charged):
         except Exception:
             pass
         n = cr.title_amount(new)
-        return f" · [[{n}]]" if n else " · amount tail off"
+        return f" · 🫵 [[{n}]]" if n else " · amount tail off"
     except Exception as e:
         return f" · title not stamped: {type(e).__name__}"
 
@@ -2105,9 +2110,12 @@ def sessiondone(pid, tid, when=None):
         if note is None:
             _crm_say("Cancelled · task untouched")
             return
-        # [[300]] - money kept on a no-show is money charged (the title
-        # says it), stamped BEFORE the completion snapshot is taken
-        stamp = (_stamp_task_amount(pid, tid, title, kept)
+        # [[80]] - money kept on a no-show is money charged, HIS CUT of it
+        # at the logbook's percentage in force (the entry below carries no
+        # 🫵 segment, so it inherits exactly that), stamped BEFORE the
+        # completion snapshot is taken
+        pct = cr.last_cut((_record_by_id(log_tid) or {}).get("content") or "")
+        stamp = (_stamp_task_amount(pid, tid, title, kept, pct)
                  if (kept or "").strip() else "")
         try:
             _api().complete_task(pid, tid)
@@ -2234,10 +2242,13 @@ def sessiondone(pid, tid, when=None):
             return
         final = f_ans == "Archive"
 
-    # [[300]] in the task's name (Vex 2026-12-03), stamped BEFORE the
+    # [[80]] in the task's name (Vex 2026-12-03): HIS CUT of the charged
+    # figure at the percentage in force for this entry (his 🫵 answer, else
+    # the logbook's last - what the entry inherits), stamped BEFORE the
     # completion so the snapshot and the completed copy carry it; the
-    # booking's ' - 400' forecast tail gives way to the charged figure
-    stamp = _stamp_task_amount(pid, tid, title, charged) if is_s else ""
+    # booking's ' - 400' forecast tail gives way to it
+    pct = cut if cut is not None else d_cut
+    stamp = _stamp_task_amount(pid, tid, title, charged, pct) if is_s else ""
     try:
         _api().complete_task(pid, tid)
         _complete_cache_patch(pid, tid)
@@ -2506,7 +2517,7 @@ def _backdate_completion(pid, tid, stamp):
         return False
 
 
-def _import_calendar_task(lb, k, when, span, charged=""):
+def _import_calendar_task(lb, k, when, span, charged="", percent=None):
     """The FINISHED session task a backlog import leaves in the CRM
     calendar (Vex 2026-12-03: "When backfilling a tattoo, it does not
     show in a calendar. It would be nice if it did. As a finished task").
@@ -2521,8 +2532,9 @@ def _import_calendar_task(lb, k, when, span, charged=""):
     so. The completed pool gets the row at once (dispatch.record_completed)
     so the cascade sees it before the next sync. Returns the toast chip;
     never raises - the logbook and the entry are already written, the task
-    is a picture of them. `charged` = the import's total, worn as the
-    ' [[450]]' tail (cr.title_with_amount, Vex 2026-12-03)."""
+    is a picture of them. `charged` = the import's total and `percent` his
+    🫵 at that shop: the title wears HIS CUT of it as the ' [[225]]' tail
+    (cr.cut_text + title_with_amount, Vex 2026-12-03: "I meant my cut")."""
     import areas
     import crm_records as cr
     import dateutil as du
@@ -2543,7 +2555,7 @@ def _import_calendar_task(lb, k, when, span, charged=""):
         pid = lb.get("projectId") or lb.get("_projectId") or areas.RECORDS_ID
         title = cr.title_with_amount(
             f"{cr.task_link(pid, lb['id'], lb.get('title') or '')} S{k}",
-            charged)
+            cr.cut_text(charged, percent))
         api = cr._api()
         t = api.create_task(title=title, project_id=areas.CRM_ID,
                             start_date=utc(start), due_date=utc(end),
@@ -2657,7 +2669,7 @@ def crmimport(mode=""):
                       charged=total, text="Backlog import.", when=when,
                       cut=cut)
     # the calendar picture of that entry: one finished S<k> on the day
-    cal = (_import_calendar_task(lb, k, when, span, charged=total)
+    cal = (_import_calendar_task(lb, k, when, span, charged=total, percent=cut)
            if span else "")
     if state == "Finished":
         # Archive FIRST (2026-09-08): the 🎬 picker births the Eagle
@@ -3010,6 +3022,7 @@ def crmpast(log_tid):
     dur, charged, cut_raw, did, nxt_txt = answers
     cut = (None if cut_raw is None
            else (cr.parse_cut(cut_raw) if cut_raw.strip() else d_cut))
+    pct = cut if cut is not None else d_cut     # what the entry inherits
     charged, did = _fold_entry_text(lb_content, charged, did, nxt=nxt_txt)
     content, money, n_total, live_title = cr.append_session(
         areas.RECORDS_ID, log_tid, marker, dur, charged, did, when=when,
@@ -3032,7 +3045,7 @@ def crmpast(log_tid):
                        ["Leave open", "Complete"], "Complete") == "Complete":
                 try:
                     tp = t.get("_projectId") or t.get("projectId")
-                    st = _stamp_task_amount(tp, t["id"], ti, charged)
+                    st = _stamp_task_amount(tp, t["id"], ti, charged, pct)
                     _api().complete_task(tp, t["id"])
                     _complete_cache_patch(tp, t["id"])
                     # 🚗 its commutes happened too (src/commute.py done)
@@ -3226,14 +3239,17 @@ def crmamount(rest):
     except Exception:
         pass
     # the calendar task wearing this marker (the completed pool, 60 days)
-    # follows: its [[amount]] tail is the picture of this entry
+    # follows: its [[cut]] tail is the picture of this entry - the new
+    # figure at the percentage in force for THIS line (cr.header_cut on
+    # the content as it was: the rewrite leaves the 🫵 segment alone)
     task_chip = ""
     try:
+        pct = cr.header_cut(content, head)
         for t in cr.calendar_tasks_of(log_tid):
             if cr.title_marker(t.get("title") or "") == marker:
                 task_chip = _stamp_task_amount(
                     t.get("_projectId") or t.get("projectId"), t["id"],
-                    t.get("title") or "", new)
+                    t.get("title") or "", new, pct)
                 break
     except Exception:
         pass

@@ -46,10 +46,13 @@ ENTRY_RE = re.compile(r"^### (\d{4}-\d{2}-\d{2}[^\n]*)$", re.M)
 # Vex ruling 2026-07-17); the prefix form is tolerated as legacy.
 # ... optionally followed by the booking FORECAST tail ' - 400' (Vex
 # 2026-09-08: a glance figure for the calendar, nothing else reads it).
-# ... and, once the session is done, the AMOUNT tail ' [[300]]' (Vex
-# 2026-12-03: "in the name of the task, there should be amount charged
-# added as a number to the end. Separated by a space and inside double
-# brackets like this [[300]]") - after the marker, after a forecast.
+# ... and, once the session is done, the AMOUNT tail ' [[80]]' - HIS CUT
+# of what was charged (Vex 2026-12-03: "in the name of the task, there
+# should be amount charged added as a number to the end. Separated by a
+# space and inside double brackets like this [[300]]", then "When I said
+# charged in the name [[160]], I meant my cut. So [[80]]"; cut_text
+# computes it, the callers hand the figure in) - after the marker, after
+# a forecast.
 SESSION_MARKER_RE = re.compile(
     r"^(S\d+|Consult)\s|\b(S\d+|Consult)(?:\s*-\s*\d[\d.,]*\s*€?)?"
     r"(?:\s*\[\[[^\]]*\]\])?\s*$")
@@ -64,34 +67,50 @@ def title_forecast(title):
 
 
 def title_amount(title):
-    """The '[[300]]' tail of a task title as text ('300'), else ''."""
+    """The '[[80]]' tail of a task title as text ('80'), else ''."""
     m = AMOUNT_TAIL_RE.search(title or "")
     return m.group(1).strip() if m else ""
 
 
 def amount_text(charged):
-    """A charged answer as the bare number the title carries: '300' from
-    '300', '300€', '$300'; '1,840' → '1840'; '62,5' → '62.5'; None when
-    there is no number in it (a gift, a blank)."""
+    """An amount answer as the bare number: '300' from '300', '300€',
+    '$300'; '1,840' → '1840'; '62,5' → '62.5'; None when there is no
+    number in it (a gift, a blank). cut_text(charged, None)."""
+    return cut_text(charged, None)
+
+
+def cut_text(charged, percent):
+    """HIS CUT of a charged answer as the bare number the title carries
+    (Vex 2026-12-03: "When I said charged in the name [[160]], I meant my
+    cut. So [[80]]"): the amount at `percent`, the percentage in force for
+    the entry - its own 🫵 answer, else the logbook's last (last_cut), else
+    the global crm_cut (cut_percent); None = the cut is off, the whole
+    figure is his. '160' at 50 → '80', '450€' at 60 → '270', '62,5' at 50
+    → '31.25', '300' at None → '300'; None when there is no number in it
+    (a gift, a blank)."""
     v = _num(charged) if (charged or "").strip() else None
     if v is None:
         return None
+    if percent is not None:
+        v = v * percent / 100.0
     s = f"{v:.2f}".rstrip("0").rstrip(".")
     return "0" if s in ("", "-0") else s
 
 
-def title_with_amount(title, charged):
-    """The session-task title wearing ' [[300]]' at the end. An older
-    amount tail goes, and so does the booking's forecast tail (' - 400':
-    the charged figure supersedes the expectation); no number in
-    `charged` = the title with no amount tail at all (a gift says
-    nothing, the forecast then stays). A title without a session marker
-    comes back untouched - this never dresses a Prepare task."""
+def title_with_amount(title, figure):
+    """The session-task title wearing ' [[80]]' at the end - `figure` is
+    what the tail carries, HIS CUT (the callers hand cut_text's answer; a
+    charged total went in for one day, 2026-12-03, and Vex corrected it).
+    An older amount tail goes, and so does the booking's forecast tail
+    (' - 400': the real figure supersedes the expectation); no number in
+    `figure` = the title with no amount tail at all (a gift says nothing,
+    the forecast then stays). A title without a session marker comes back
+    untouched - this never dresses a Prepare task."""
     t = (title or "").rstrip()
     if not title_marker(t):
         return title
     base = AMOUNT_TAIL_RE.sub("", t).rstrip()
-    n = amount_text(charged)
+    n = amount_text(figure)
     if n is None:
         return base
     base = re.sub(r"(\b(?:S\d+|Consult))\s*-\s*\d[\d.,]*\s*€?\s*$", r"\1",
@@ -1156,6 +1175,19 @@ def entry_matches(content, date, marker):
                 and (segs[1] if len(segs) > 1 else "") == (marker or "")):
             out.append(m.group(0))
     return out
+
+
+def header_cut(content, header):
+    """The percentage in force for the entry whose FULL header line is
+    `header` (as entry_headers / entry_matches return it): its own 🫵
+    segment, else the latest stated above it, else the global cut
+    (entries_cut; None = the cut is off). The global cut when the line is
+    not in the content. 💶 Adjust amount re-stamps the linked task with
+    the cut of the new figure at this percentage."""
+    for head, (_segs, pct) in zip(entry_headers(content), entries_cut(content)):
+        if head == header:
+            return pct
+    return cut_percent()
 
 
 def recharge_seg(old, typed):
