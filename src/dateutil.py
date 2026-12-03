@@ -69,6 +69,60 @@ def task_day(task):
         return None
 
 
+
+def parse_time_span(text):
+    """'11-7' → ((11, 0), (19, 0)): a tattoo day typed the way an artist
+    says it (the backlog import's time question, Vex 2026-12-03). Hours
+    with an optional :MM / .MM / h, am/pm words, any dash or 'to' between
+    (en and em dashes too), spaces anywhere; an end before the start
+    without an am/pm word reads as the afternoon (11-7 = 19:00, 9-5 =
+    17:00, 12-8 = 20:00); 7-11 stays a morning; a lone time is a point
+    (start = end). None when it does not read, or the end never comes
+    after the start (13-1, 11-11)."""
+    s = (text or "").strip().lower()
+    if not s:
+        return None
+    s = re.sub(r"[\u2013\u2014\u2212]|\bto\b|\buntil\b|\btill\b", "-", s)
+    s = re.sub(r"\s+", "", s)
+    if s.count("-") > 1:
+        return None
+    parts = [p for p in s.split("-") if p]
+    if not 1 <= len(parts) <= 2:
+        return None
+
+    def one(p):
+        m = re.fullmatch(r"(\d{1,2})(?:[:.h](\d{2}))?h?(am|pm|a|p)?", p)
+        if m:
+            h, mi, ap = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+        else:
+            m4 = re.fullmatch(r"(\d{2})(\d{2})", p)          # 1130
+            if not m4:
+                return None
+            h, mi, ap = int(m4.group(1)), int(m4.group(2)), None
+        if ap in ("pm", "p") and h < 12:
+            h += 12
+        if ap in ("am", "a") and h == 12:
+            h = 0
+        if not (0 <= h <= 23 and 0 <= mi <= 59):
+            return None
+        return h, mi, bool(ap)
+
+    a = one(parts[0])
+    if a is None:
+        return None
+    if len(parts) == 1:
+        return (a[0], a[1]), (a[0], a[1])
+    b = one(parts[1])
+    if b is None:
+        return None
+    (sh, sm, _sap), (eh, em, eap) = a, b
+    if not eap and (eh, em) < (sh, sm) and eh + 12 <= 23:
+        eh += 12
+    if (eh, em) <= (sh, sm):
+        return None
+    return (sh, sm), (eh, em)
+
+
 # ── Normaliser ────────────────────────────────────────────────────────────────
 def _bare_day_phrase(day, now=None):
     """'9' → '9 September' (this month), or the NEXT month once the day is

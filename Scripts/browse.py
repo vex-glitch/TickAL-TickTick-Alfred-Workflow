@@ -4028,7 +4028,7 @@ def render_crmback(query):
     rows = [
         alfred.item(uid="back-import", title="📕 Import finished tattoo",
                     subtitle="Quick or detailed · customer → name → total "
-                             "→ 🫵 % → date",
+                             "→ 🫵 % → date → time",
                     arg="xact:crmimport", mods=_picker_mods()),
         alfred.item(uid="back-past", title="🕰 Log past session",
                     subtitle="Pick logbook → date + the usual questions",

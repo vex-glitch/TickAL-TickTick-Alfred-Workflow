@@ -2379,28 +2379,135 @@ def _choose_customer(prompt="Which customer?", contact=True):
 
 _IMPORT_MODE_PROMPT = (
     "📕 Backlog tattoo - quick or detailed?\n\n"
-    "Quick: customer → tattoo → total → 🫵 percentage → date.\n"
+    "Quick: customer → tattoo → total → 🫵 percentage → date → time.\n"
     "Assumes finished · 1 session · 🎬 none (CRM only) · a new customer "
     "without contact details.\n\n"
     "Detailed: every question.")
+_IMPORT_SPAN_PROMPT = ("What time was the session? 11-7 = 11:00 to 19:00 "
+                       "(OK = 11-7 · blank = no calendar task · Esc cancels)")
+_IMPORT_SPAN_DEFAULT = "11-7"
+
+
+def _ask_span(prompt, default=_IMPORT_SPAN_DEFAULT):
+    """Time-span dialog for a backdated session, the _ask_date shape:
+    ((11, 0), (19, 0)) for '11-7' (dateutil.parse_time_span), None for a
+    blank answer (no calendar task), 'CANCEL' on Esc; an answer that does
+    not read is asked again twice, then cancels. The default sits in the
+    field, so Enter is the answer (Vex 2026-12-03: "offer 11-7 prefilled
+    ready to press enter")."""
+    import dateutil as du
+    for _ in range(3):
+        raw = _ask(prompt, default=default)
+        if raw is None:
+            return "CANCEL"
+        if not raw.strip():
+            return None
+        span = du.parse_time_span(raw)
+        if span:
+            return span
+    return "CANCEL"
+
+
+def _backdate_completion(pid, tid, stamp):
+    """completedTime := stamp on a task just completed - the v2 batch
+    update, the ONE road that carries the stamp (api_v2.abandon_task: v1
+    drops it silently). Built on this run's own live read (the no-revert
+    rule). False when there is no v2 token or the server declines; the
+    task then stays completed, stamped now. Never raises."""
+    try:
+        import api_v2
+        v2 = api_v2.TickTickV2()
+        if not v2.token:
+            return False
+        live = _api().get_task(pid, tid)
+        return bool(v2.update_tasks([dict(live, status=2,
+                                          completedTime=stamp)]))
+    except Exception:
+        return False
+
+
+def _import_calendar_task(lb, k, when, span):
+    """The FINISHED session task a backlog import leaves in the CRM
+    calendar (Vex 2026-12-03: "When backfilling a tattoo, it does not
+    show in a calendar. It would be nice if it did. As a finished task").
+    The booking shape, so every reader already knows it: title = the
+    logbook link + S<k> (calendar_tasks_of, crm_trash's cascade,
+    next_snum, is_session_task), SESSION_TAG, the CRM list, startDate →
+    dueDate = the span on the import's day in the Mac's zone (the task's
+    own timeZone too). Completed through v1, then the completion stamp
+    backdated to the span's end through v2: the notes' done lists read
+    completedTime (periodic_engine), a stamp of now would list a 2024
+    tattoo as done today - when the backdate cannot land the chip says
+    so. The completed pool gets the row at once (dispatch.record_completed)
+    so the cascade sees it before the next sync. Returns the toast chip;
+    never raises - the logbook and the entry are already written, the task
+    is a picture of them."""
+    import areas
+    import crm_records as cr
+    import dateutil as du
+    from datetime import datetime, timezone
+    if not areas.CRM_ID:
+        return " · 📅 no CRM list set"
+    try:
+        day = (datetime.fromisoformat(when).date() if when
+               else datetime.now().date())
+        zone = du.local_zone()
+        (sh, sm), (eh, em) = span
+        start = datetime(day.year, day.month, day.day, sh, sm, tzinfo=zone)
+        end = datetime(day.year, day.month, day.day, eh, em, tzinfo=zone)
+
+        def utc(d, ms=False):
+            return d.astimezone(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S" + (".000+0000" if ms else "+0000"))
+        pid = lb.get("projectId") or lb.get("_projectId") or areas.RECORDS_ID
+        title = (f"{cr.task_link(pid, lb['id'], lb.get('title') or '')}"
+                 f" S{k}")
+        api = cr._api()
+        t = api.create_task(title=title, project_id=areas.CRM_ID,
+                            start_date=utc(start), due_date=utc(end),
+                            tags=[areas.SESSION_TAG],
+                            time_zone=getattr(zone, "key", None))
+        api.complete_task(areas.CRM_ID, t["id"])
+        stamp = utc(end, ms=True)
+        dated = _backdate_completion(areas.CRM_ID, t["id"], stamp)
+        try:
+            from dispatch import record_completed
+            record_completed({**t, "status": 2,
+                              "completedTime": (stamp if dated
+                                                else utc(datetime.now(timezone.utc), ms=True)),
+                              "_projectId": areas.CRM_ID,
+                              "_projectName": areas.crm_list_name()})
+        except Exception:
+            pass
+        chip = (f" · 📅 {start.strftime('%-d %b %H:%M')}"
+                + ("" if start == end else f"-{end.strftime('%H:%M')}") + " ✅")
+        return chip + ("" if dated else " (stamped today)")
+    except Exception as e:
+        return f" · 📅 task failed: {type(e).__name__}: {e}"
 
 
 def crmimport(mode=""):
     """📕 Backlog: import an already-finished tattoo - archived logbook with
-    one summary entry, NO calendar task. Sessions count rides the S<k> marker
-    (totals read count = max S-number).
+    one summary entry, and since 2026-12-03 ONE finished session task in
+    the CRM calendar (S<k> on the import's day, the span he types).
+    Sessions count rides the S<k> marker (totals read count = max S-number).
 
     FIRST question (Vex 2026-12-02: "a first prompt that asks me 'quick
     entry' or 'detailed'. When I choose quick, it skips contacts and
     everything else but customer, project name, date, charged and
     percentage. It assumes tattoo is finished as well"): Quick asks the
     customer (a 🆕 name created bare, no contact chain) → tattoo → total →
-    🫵 percentage (priced only, as before) → date, and ASSUMES the rest:
-    finished, one session (S1), 🎬 ➖ written explicitly (the at-birth Esc
-    default - a logbook is never born unclassified; the 🎬 picker on the
-    logbook changes the call later). Detailed is the whole chain as it
-    was. mode 'quick' | 'detailed' (xact:crmimport:quick) skips the dialog;
-    anything else asks, Quick the default button."""
+    🫵 percentage (priced only, as before) → date → time, and ASSUMES the
+    rest: finished, one session (S1), 🎬 ➖ written explicitly (the at-birth
+    Esc default - a logbook is never born unclassified; RULED 2026-12-02
+    "Keep CRM only"). Detailed is the whole chain as it was. mode 'quick' |
+    'detailed' (xact:crmimport:quick) skips the dialog; anything else asks,
+    Quick the default button.
+
+    The TIME question (Vex 2026-12-03) follows the date in both modes,
+    "11-7" prefilled so Enter answers it; blank = no calendar task; the
+    task is one S<k> on that day even for a detailed k-session import (the
+    entry is one S<k> too - the two mirror each other)."""
     if not _records_ready():
         return
     import re as _re
@@ -2451,6 +2558,11 @@ def crmimport(mode=""):
     if when == "CANCEL":
         _crm_say("Cancelled · nothing created")
         return
+    # 📅 the finished task's hours (Vex 2026-12-03), Enter = 11-7
+    span = _ask_span(_IMPORT_SPAN_PROMPT)
+    if span == "CANCEL":
+        _crm_say("Cancelled · nothing created")
+        return
     state = "Finished"                      # quick: assumed, unasked
     if not quick:
         state = _dialog("Tattoo state?", ["Cancel", "Still active", "Finished"],
@@ -2462,6 +2574,8 @@ def crmimport(mode=""):
     cr.append_session(areas.RECORDS_ID, lb["id"], f"S{k}",
                       charged=total, text="Backlog import.", when=when,
                       cut=cut)
+    # the calendar picture of that entry: one finished S<k> on the day
+    cal = _import_calendar_task(lb, k, when, span) if span else ""
     if state == "Finished":
         # Archive FIRST (2026-09-08): the 🎬 picker births the Eagle
         # skeleton, and its parent follows the note's tags - with the
@@ -2478,7 +2592,8 @@ def crmimport(mode=""):
              + (" · quick" if quick else "")
              + f" · {k} session{'s' if k != 1 else ''}"
              + (" · archived" if state == "Finished" else "")
-             + (" · 🎬 ➖" if quick else ""))
+             + (" · 🎬 ➖" if quick else "")
+             + cal)
     # ONE import verb (Vex rule): Photos selection → Finder → clipboard
     # and the stage from the archive tag live inside session_photos.
     # Gated on a real selection - a stray clipboard image must not ride

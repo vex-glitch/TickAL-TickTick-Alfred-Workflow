@@ -162,6 +162,7 @@ else:
     xact._dialog = lambda prompt, *a, **k: "Detailed" if "quick or detailed" in prompt else "Finished"   # the 2026-12-02 first prompt, then the state
     xact._record_by_id = lambda tid: None
     xact.content_dest = lambda tid, mandatory=False, **kw: None
+    xact._ask_span = lambda *a, **k: None          # the 2026-12-03 time question: blank = no calendar task
     xact._eagle_archive_folder = lambda tid: None
     xact._media_selected = lambda: False
     cr.customer_display = lambda c: "Ana"
