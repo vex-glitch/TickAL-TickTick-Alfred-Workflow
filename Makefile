@@ -98,6 +98,9 @@ test:
 	@$(PYTHON) tests/test_cut.py
 	@$(PYTHON) tests/test_backlog_import.py
 	@$(PYTHON) tests/test_adjust_amount.py
+	@$(PYTHON) tests/test_amount_tail.py
+	@$(PYTHON) tests/test_crmnew_quick.py
+	@$(PYTHON) tests/test_crm_home_rows.py
 	@$(PYTHON) tests/test_routine_sweep.py
 	@$(PYTHON) tests/test_unreachable.py
 	@$(PYTHON) tests/test_harness.py

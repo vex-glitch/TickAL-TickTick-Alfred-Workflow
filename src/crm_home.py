@@ -8,10 +8,14 @@ into 🎛 Manage. Vex: "Stuff is all over the place... they are too
 similar to be in two different places."
 
     📅 Calendar · 🎨 Logbooks · 👥 Customers · 🎬 Pipelines
-    🎛 Manage   · 💰 Money    · 📊 Stats
+    🗂 CRM      · 🎬 Content  · 💰 Money    · 📊 Stats
 
 (📕 Backlog moved into 🎛 Manage > CRM, Vex 2026-07-28 - it is a
-retro-entry chooser, not a daily door.)
+retro-entry chooser, not a daily door. 2026-12-03, Vex: "move rows CRM
+and Content which are currently buried in Manage to this main row so it
+is easier to access them with less clicks" - the two Manage groups ARE
+the home rows now, one click shorter; the 🎛 Manage row is gone, the
+bare ctx:manage still renders the pair for any old caller.)
 
 Both homes (crm_menu.py = the keyword/hotkey entry, browse.py
 render_crmhub = the in-browse home every ⌃ lands on) consume THIS list
@@ -37,8 +41,10 @@ ROWS = {
                 "ctx", "ctx:crmcusts"),
     "pipes":   ("🎬 Pipelines", "TV · FM · Studio",
                 "ctx", "ctx:contentpl"),
-    "manage":  ("🎛 Manage", "New things · backlog · Eagle housekeeping",
-                "ctx", "ctx:manage"),
+    "crm":     ("🗂 CRM", "New customer · tattoo · consultation · lead · backlog",
+                "ctx", "ctx:manage:crm"),
+    "content": ("🎬 Content", "Photos · Eagle housekeeping",
+                "ctx", "ctx:manage:content"),
     "money":   ("💰 Money", "Totals · periods · per customer",
                 "ctx", "ctx:crmmoney"),
     "stats":   ("📊 Stats", "CRM + content pipeline",
@@ -46,16 +52,17 @@ ROWS = {
 }
 
 HOME_ORDER = ("cal", "logs", "cust", "pipes",
-              "manage", "money", "stats")
+              "crm", "content", "money", "stats")
 
 # Old uids kept where the row survived, so Alfred frecency carries over.
 MENU_UIDS = {"cal": "crm-open-cal", "logs": "crm-open-logs",
              "cust": "crm-open-cust", "pipes": "crm-content",
-             "manage": "crm-manage", "money": "crm-money",
-             "stats": "crm-stats"}
+             "crm": "crm-manage-crm", "content": "crm-manage-content",
+             "money": "crm-money", "stats": "crm-stats"}
 
 HUB_UIDS = {"cal": "hub-cal", "logs": "hub-logs", "cust": "hub-cust",
-            "pipes": "hub-content", "manage": "hub-manage",
+            "pipes": "hub-content", "crm": "hub-manage-crm",
+            "content": "hub-manage-content",
             "money": "hub-money", "stats": "hub-stats"}
 
 # Kept for the legacy screens that still render behind the new tree.

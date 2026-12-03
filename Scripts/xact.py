@@ -1757,7 +1757,32 @@ def _record_by_id(tid):
         return None
 
 
-def _crm_session_prefill(lb_title, marker):
+def _stamp_task_amount(pid, tid, title, charged):
+    """' [[300]]' on the session TASK (Vex 2026-12-03: "Once the session is
+    completed (or backfilled), in the name of the task, there should be
+    amount charged added as a number to the end ... [[300]]"):
+    cr.title_with_amount on the live task (update_task reads it live, the
+    cache row is a hint), the cache patched so the completion snapshot
+    that follows carries the new name. Returns the toast chip (' ·
+    [[300]]'); '' when there is no number or nothing changes; a failure is
+    a chip too, never a raise - the session is being logged."""
+    try:
+        import crm_records as cr
+        new = cr.title_with_amount(title or "", charged)
+        if not new or new == (title or ""):
+            return ""
+        _api().update_task(tid, pid, title=new)
+        try:
+            cr._patch_cache(tid, title=new)
+        except Exception:
+            pass
+        n = cr.title_amount(new)
+        return f" · [[{n}]]" if n else " · amount tail off"
+    except Exception as e:
+        return f" · title not stamped: {type(e).__name__}"
+
+
+def _crm_session_prefill(lb_title, marker, forecast=True):
     """Open the Add window prefilled for this logbook's next task. Token order:
     ~l before # (the tag terminates the multi-word list capture, trap #8);
     [[title]] resolves to the logbook link at create time - a literal URL here
@@ -1771,15 +1796,21 @@ def _crm_session_prefill(lb_title, marker):
     # charged", glanceable in the calendar - rides the title as a
     # ' - 400' tail after the marker and nowhere else (the marker regex
     # tolerates it; the Add grammar has no meaning for '-'). Esc/OK = none.
-    fc = re.sub(r"[^\d]", "", _ask(f"{marker} forecast? (expected price · OK skips)") or "")
+    # forecast=False: the quick ➕ New tattoo road asks nothing here
+    fc = re.sub(r"[^\d]", "", (_ask(f"{marker} forecast? (expected price · OK skips)")
+                               if forecast else "") or "")
     tail = f"{marker} - {fc}" if fc else marker
     _run_trigger("Add", f"~l {areas.crm_list_name()} #{tag} [[{lb_title}]] {tail} *")
 
 
-def _crmnew_continue(kind, cust):
+def _crmnew_continue(kind, cust, quick=False):
     """Customer chosen (or just created) - pick/create the logbook, then hand
     off to the Add window so the session task gets scheduled the normal way.
-    A lead converts to customer here - its first booking is the promotion."""
+    A lead converts to customer here - its first booking is the promotion.
+    quick (a tattoo, Vex 2026-12-03): no quote, no deposit, 🎬 ➖ written
+    without the picker (the "Keep CRM only" ruling), no forecast question
+    in front of the Add window - which-logbook (a disambiguation) and the
+    Photos catch (a selection is his act) stay."""
     import areas
     import crm_records as cr
     try:
@@ -1807,22 +1838,27 @@ def _crmnew_continue(kind, cust):
             _crm_say("Cancelled")
             return
         # The logbook is real from here - these two are skippable, not aborts.
-        quoted = _ask(f"{tattoo} - quoted price? (OK or Esc skips)") or ""
+        quoted = ("" if quick else
+                  (_ask(f"{tattoo} - quoted price? (OK or Esc skips)") or ""))
         lb = cr.create_logbook(cust, tattoo, quoted=quoted,
                                prep=(kind == "consult"))
-        deposit = _ask("Deposit taken? (OK or Esc skips)") or ""
+        deposit = ("" if quick else
+                   (_ask("Deposit taken? (OK or Esc skips)") or ""))
         if deposit.strip():
             cr.append_session(areas.RECORDS_ID, lb["id"], "payment",
                               charged=deposit, text="Deposit.")
-        content_dest(lb["id"], mandatory=True)   # born classified (Vex rule)
+        # born classified (Vex rule): the picker, or quick's explicit ➖
+        content_dest(lb["id"], mandatory=True, preset="-" if quick else "")
     _crmnew_photos_catch(lb)
     if kind == "consult":
         _crm_session_prefill(lb.get("title") or "", "Consult")
         _crm_say("🗂️ Logbook ready · schedule the consultation")
     else:
         n = cr.next_snum(lb.get("content") or "", lb["id"])
-        _crm_session_prefill(lb.get("title") or "", f"S{n}")
-        _crm_say(f"🗂️ Logbook ready · schedule S{n}")
+        _crm_session_prefill(lb.get("title") or "", f"S{n}",
+                             forecast=not quick)
+        _crm_say(f"🗂️ Logbook ready · schedule S{n}"
+                 + (" · quick" if quick else ""))
 
 
 def _crmnew_photos_catch(lb):
@@ -1843,22 +1879,54 @@ def _crmnew_photos_catch(lb):
         session_photos(lb["id"], "consult")
 
 
+_NEWTATTOO_MODE_PROMPT = (
+    "➕ New tattoo - quick or detailed?\n\n"
+    "Quick: customer → tattoo name → schedule S1. No contact details for a "
+    "new customer, no quote, no deposit, no forecast, 🎬 none (CRM only).\n\n"
+    "Detailed: every question.")
+
+
+def _crmnew_mode(kind):
+    """The ➕ New tattoo fork (Vex 2026-12-03: "the same way we did quick
+    entry for backfill do the same for regular new tattoo entry"), asked
+    FIRST, right after the customer is picked: True = quick, False =
+    detailed, or not a tattoo (a consultation asks nothing and runs the
+    whole chain), None = Cancel (said)."""
+    if kind != "tattoo":
+        return False
+    pick = _dialog(_NEWTATTOO_MODE_PROMPT, ["Cancel", "Detailed", "Quick"],
+                   "Quick")
+    if pick == "":
+        _crm_say("Cancelled")
+        return None
+    return pick == "Quick"
+
+
 def crmnew_newcust(kind):
+    """🆕 New customer from the ➕ New tattoo / consultation picker. A
+    tattoo asks Quick or Detailed first (_crmnew_mode); quick creates the
+    name bare, no contact chain."""
     if not _records_ready():
         return
     import crm_records as cr
+    quick = _crmnew_mode(kind)
+    if quick is None:
+        return
     name = _ask("New customer - name?")
     if not (name or "").strip():
         _crm_say("Cancelled")
         return
-    # Esc = ABORT the whole flow (smoke ruling: nothing half-made);
-    # plain OK on an empty field = skip it.
-    contact = _ask_contact_chain(name)
-    if contact is None:
-        _crm_say("Cancelled · nothing created")
-        return
-    cust = cr.create_customer(name, *contact)
-    _crmnew_continue(kind, cust)
+    if quick:
+        cust = cr.create_customer(name)
+    else:
+        # Esc = ABORT the whole flow (smoke ruling: nothing half-made);
+        # plain OK on an empty field = skip it.
+        contact = _ask_contact_chain(name)
+        if contact is None:
+            _crm_say("Cancelled · nothing created")
+            return
+        cust = cr.create_customer(name, *contact)
+    _crmnew_continue(kind, cust, quick=quick)
 
 
 def crmnew_go(rest):
@@ -1891,7 +1959,10 @@ def crmnew_go(rest):
     if not cust:
         _crm_say("Customer not found · run tsy")
         return
-    _crmnew_continue(kind, cust)
+    quick = _crmnew_mode(kind)
+    if quick is None:
+        return
+    _crmnew_continue(kind, cust, quick=quick)
 
 
 def _commute_tick(tid, row=None):
@@ -2034,6 +2105,10 @@ def sessiondone(pid, tid, when=None):
         if note is None:
             _crm_say("Cancelled · task untouched")
             return
+        # [[300]] - money kept on a no-show is money charged (the title
+        # says it), stamped BEFORE the completion snapshot is taken
+        stamp = (_stamp_task_amount(pid, tid, title, kept)
+                 if (kept or "").strip() else "")
         try:
             _api().complete_task(pid, tid)
             _complete_cache_patch(pid, tid)
@@ -2056,6 +2131,7 @@ def sessiondone(pid, tid, when=None):
                 pass
         else:
             commute_bit = _commute_tick(tid, t)
+        commute_bit += stamp
         try:
             text = f"{marker} {kind_word}." + (f" {note.strip()}" if note.strip() else "")
             content, money, n, live_title = cr.append_session(
@@ -2158,6 +2234,10 @@ def sessiondone(pid, tid, when=None):
             return
         final = f_ans == "Archive"
 
+    # [[300]] in the task's name (Vex 2026-12-03), stamped BEFORE the
+    # completion so the snapshot and the completed copy carry it; the
+    # booking's ' - 400' forecast tail gives way to the charged figure
+    stamp = _stamp_task_amount(pid, tid, title, charged) if is_s else ""
     try:
         _api().complete_task(pid, tid)
         _complete_cache_patch(pid, tid)
@@ -2167,7 +2247,7 @@ def sessiondone(pid, tid, when=None):
     # 🚗 the session happened, so did its commutes: the OPEN linked legs
     # are ticked off with it (Vex 2026-10-09). The chip rides every toast
     # below beside the photo chip and the 📅 day chip, as `tail`.
-    tail = photo + dated + _commute_tick(tid, t)
+    tail = photo + dated + _commute_tick(tid, t) + stamp
     try:
         content, money, n, live_title = cr.append_session(
             log_pid, log_tid, marker, dur, charged, did, when=when, cut=cut)
@@ -2426,7 +2506,7 @@ def _backdate_completion(pid, tid, stamp):
         return False
 
 
-def _import_calendar_task(lb, k, when, span):
+def _import_calendar_task(lb, k, when, span, charged=""):
     """The FINISHED session task a backlog import leaves in the CRM
     calendar (Vex 2026-12-03: "When backfilling a tattoo, it does not
     show in a calendar. It would be nice if it did. As a finished task").
@@ -2441,7 +2521,8 @@ def _import_calendar_task(lb, k, when, span):
     so. The completed pool gets the row at once (dispatch.record_completed)
     so the cascade sees it before the next sync. Returns the toast chip;
     never raises - the logbook and the entry are already written, the task
-    is a picture of them."""
+    is a picture of them. `charged` = the import's total, worn as the
+    ' [[450]]' tail (cr.title_with_amount, Vex 2026-12-03)."""
     import areas
     import crm_records as cr
     import dateutil as du
@@ -2460,8 +2541,9 @@ def _import_calendar_task(lb, k, when, span):
             return d.astimezone(timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%S" + (".000+0000" if ms else "+0000"))
         pid = lb.get("projectId") or lb.get("_projectId") or areas.RECORDS_ID
-        title = (f"{cr.task_link(pid, lb['id'], lb.get('title') or '')}"
-                 f" S{k}")
+        title = cr.title_with_amount(
+            f"{cr.task_link(pid, lb['id'], lb.get('title') or '')} S{k}",
+            charged)
         api = cr._api()
         t = api.create_task(title=title, project_id=areas.CRM_ID,
                             start_date=utc(start), due_date=utc(end),
@@ -2575,7 +2657,8 @@ def crmimport(mode=""):
                       charged=total, text="Backlog import.", when=when,
                       cut=cut)
     # the calendar picture of that entry: one finished S<k> on the day
-    cal = _import_calendar_task(lb, k, when, span) if span else ""
+    cal = (_import_calendar_task(lb, k, when, span, charged=total)
+           if span else "")
     if state == "Finished":
         # Archive FIRST (2026-09-08): the 🎬 picker births the Eagle
         # skeleton, and its parent follows the note's tags - with the
@@ -2949,10 +3032,11 @@ def crmpast(log_tid):
                        ["Leave open", "Complete"], "Complete") == "Complete":
                 try:
                     tp = t.get("_projectId") or t.get("projectId")
+                    st = _stamp_task_amount(tp, t["id"], ti, charged)
                     _api().complete_task(tp, t["id"])
                     _complete_cache_patch(tp, t["id"])
                     # 🚗 its commutes happened too (src/commute.py done)
-                    _crm_say(f"✅ {want_mk} task completed{_commute_tick(t['id'], t)}")
+                    _crm_say(f"✅ {want_mk} task completed{_commute_tick(t['id'], t)}{st}")
                 except Exception as e:
                     _crm_say(f"Complete failed: {type(e).__name__}: {e}")
             break
@@ -3141,7 +3225,20 @@ def crmamount(rest):
         cr.sync_customer_bullet({**live, "content": new_content})
     except Exception:
         pass
-    _crm_say(f"💶 {marker} · {shown} → {new} · Paid {cr.paid_summary(new_content)}")
+    # the calendar task wearing this marker (the completed pool, 60 days)
+    # follows: its [[amount]] tail is the picture of this entry
+    task_chip = ""
+    try:
+        for t in cr.calendar_tasks_of(log_tid):
+            if cr.title_marker(t.get("title") or "") == marker:
+                task_chip = _stamp_task_amount(
+                    t.get("_projectId") or t.get("projectId"), t["id"],
+                    t.get("title") or "", new)
+                break
+    except Exception:
+        pass
+    _crm_say(f"💶 {marker} · {shown} → {new} · Paid "
+             f"{cr.paid_summary(new_content)}{task_chip}")
 
 
 def crmedit(tid):

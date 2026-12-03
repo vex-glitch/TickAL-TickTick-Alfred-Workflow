@@ -3707,7 +3707,10 @@ def render_manage(ids, query):
     """🎛 Manage - the honest home for verbs with no entity to hang off
     (Vex unified home 2026-07-28: "a row that will serve as drop for all
     those that aren't meant to be accessed from their log end point").
-    Two rows, CRM and Content, each opening its own flat list."""
+    Two groups, CRM and Content, each a flat list - and since 2026-12-03
+    the HOME lists the two directly (crm_home.ROWS "crm" / "content" →
+    ctx:manage:crm | content), so ⌃ from a group lands on the home; the
+    bare ctx:manage still renders the pair for any old caller."""
     group = ids[0] if ids else ""
     if group not in _MANAGE:
         rows = [alfred.item(uid=f"mg-{k}", title=t, subtitle=s,
@@ -3721,7 +3724,7 @@ def render_manage(ids, query):
             uid=u, title=t, subtitle=s,
             arg=(f"xact:crmbrowse:{v}" if v.startswith("ctx:") else v),
             mods=_picker_mods()) for u, t, s, v in items]
-        home = "ctx:manage"
+        home = "ctx:crmhub"
     if query:
         rows = fuzz.filter_and_score(query, rows,
                                      key_fn=lambda x: x["title"]) or rows

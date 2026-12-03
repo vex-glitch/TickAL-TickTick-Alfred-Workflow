@@ -46,14 +46,57 @@ ENTRY_RE = re.compile(r"^### (\d{4}-\d{2}-\d{2}[^\n]*)$", re.M)
 # Vex ruling 2026-07-17); the prefix form is tolerated as legacy.
 # ... optionally followed by the booking FORECAST tail ' - 400' (Vex
 # 2026-09-08: a glance figure for the calendar, nothing else reads it).
+# ... and, once the session is done, the AMOUNT tail ' [[300]]' (Vex
+# 2026-12-03: "in the name of the task, there should be amount charged
+# added as a number to the end. Separated by a space and inside double
+# brackets like this [[300]]") - after the marker, after a forecast.
 SESSION_MARKER_RE = re.compile(
-    r"^(S\d+|Consult)\s|\b(S\d+|Consult)(?:\s*-\s*\d[\d.,]*\s*€?)?\s*$")
+    r"^(S\d+|Consult)\s|\b(S\d+|Consult)(?:\s*-\s*\d[\d.,]*\s*€?)?"
+    r"(?:\s*\[\[[^\]]*\]\])?\s*$")
+AMOUNT_TAIL_RE = re.compile(r"\s*\[\[([^\]]*)\]\]\s*$")
 
 
 def title_forecast(title):
     """The ' - 400' forecast tail of a session-task title as text, else ''."""
-    m = re.search(r"\b(?:S\d+|Consult)\s*-\s*(\d[\d.,]*\s*€?)\s*$", title or "")
+    m = re.search(r"\b(?:S\d+|Consult)\s*-\s*(\d[\d.,]*\s*€?)"
+                  r"(?:\s*\[\[[^\]]*\]\])?\s*$", title or "")
     return m.group(1).strip() if m else ""
+
+
+def title_amount(title):
+    """The '[[300]]' tail of a task title as text ('300'), else ''."""
+    m = AMOUNT_TAIL_RE.search(title or "")
+    return m.group(1).strip() if m else ""
+
+
+def amount_text(charged):
+    """A charged answer as the bare number the title carries: '300' from
+    '300', '300€', '$300'; '1,840' → '1840'; '62,5' → '62.5'; None when
+    there is no number in it (a gift, a blank)."""
+    v = _num(charged) if (charged or "").strip() else None
+    if v is None:
+        return None
+    s = f"{v:.2f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def title_with_amount(title, charged):
+    """The session-task title wearing ' [[300]]' at the end. An older
+    amount tail goes, and so does the booking's forecast tail (' - 400':
+    the charged figure supersedes the expectation); no number in
+    `charged` = the title with no amount tail at all (a gift says
+    nothing, the forecast then stays). A title without a session marker
+    comes back untouched - this never dresses a Prepare task."""
+    t = (title or "").rstrip()
+    if not title_marker(t):
+        return title
+    base = AMOUNT_TAIL_RE.sub("", t).rstrip()
+    n = amount_text(charged)
+    if n is None:
+        return base
+    base = re.sub(r"(\b(?:S\d+|Consult))\s*-\s*\d[\d.,]*\s*€?\s*$", r"\1",
+                  base).rstrip()
+    return f"{base} [[{n}]]"
 
 
 def title_marker(title):
